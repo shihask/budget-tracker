@@ -637,7 +637,7 @@ export function CommitmentsPage({ state, d, onMarkPaid, onAdd, onUpdate, onDelet
                             onClick={e => { e.stopPropagation(); setFixPaidFor(cm) }}
                             style={{ font: '600 11px Plus Jakarta Sans', color: c.good, background: c.goodSoft, border: 'none', borderRadius: 8, padding: '5px 10px', cursor: 'pointer' }}
                           >
-                            <Check size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> Paid for {fmtDue(paidFor)}
+                            <Check size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> Paid for {fmtDue(paidFor)}<span style={{ color: c.muted }}> · Change</span>
                           </button>
                         ) : (
                           <span style={{ font: '600 11px Plus Jakarta Sans', color: c.good, background: c.goodSoft, borderRadius: 8, padding: '5px 10px' }}>
@@ -649,7 +649,7 @@ export function CommitmentsPage({ state, d, onMarkPaid, onAdd, onUpdate, onDelet
                             onClick={e => { e.stopPropagation(); setFixPaidFor(cm) }}
                             style={{ font: '600 11px Plus Jakarta Sans', color: c.muted, background: c.surface2, border: 'none', borderRadius: 8, padding: '5px 10px', cursor: 'pointer' }}
                           >
-                            Last paid for {fmtDue(paidFor)}
+                            Last paid for {fmtDue(paidFor)} · Change
                           </button>
                         )}
                       </div>
@@ -991,6 +991,8 @@ export function CommitmentsPage({ state, d, onMarkPaid, onAdd, onUpdate, onDelet
             ? itemDuesAround(fixPaidFor, parseIsoDate(fixPaidFor.last_paid_date), 1, 2)
             : []}
           current={fixPaidFor ? coveredDue(fixPaidFor, fixPaidFor.last_paid_date) : null}
+          lastPaidDate={fixPaidFor?.last_paid_date ?? null}
+          recordLabel="Mark Paid"
           onClose={() => setFixPaidFor(null)}
           onSave={iso => onUpdate(fixPaidFor!.id, { paid_through: iso })}
         />

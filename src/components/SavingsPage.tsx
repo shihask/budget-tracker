@@ -805,7 +805,7 @@ export function SavingsPage({ state, onClose, onAdd, onUpdate, onDelete, onRecor
                     onClick={e => { e.stopPropagation(); setFixPaidFor(sv) }}
                     style={{ font: '600 12px Plus Jakarta Sans', color: '#10B981', background: 'rgba(16,185,129,0.1)', border: 'none', borderRadius: 10, padding: '7px 12px', flex: 1, textAlign: 'center', cursor: 'pointer' }}
                   >
-                    Paid for {fmtDue(paidFor)}
+                    Paid for {fmtDue(paidFor)}<span style={{ color: c.muted }}> · Change</span>
                   </button>
                 ) : (
                   <span style={{ font: '600 12px Plus Jakarta Sans', color: '#10B981', background: 'rgba(16,185,129,0.1)', borderRadius: 10, padding: '7px 12px', flex: 1, textAlign: 'center' }}>
@@ -1296,6 +1296,8 @@ export function SavingsPage({ state, onClose, onAdd, onUpdate, onDelete, onRecor
           ? scheduledDuesAround(fixPaidFor.frequency, fixPaidFor.due_day, parseIsoDate(fixPaidFor.last_contribution_date), 1, 2)
           : []}
         current={fixPaidFor ? coveredDue(fixPaidFor, fixPaidFor.last_contribution_date) : null}
+        lastPaidDate={fixPaidFor?.last_contribution_date ?? null}
+        recordLabel="Record Contribution"
         onClose={() => setFixPaidFor(null)}
         onSave={iso => onUpdate(fixPaidFor!.id, { paid_through: iso })}
       />

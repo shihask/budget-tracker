@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTheme } from '@/lib/theme-context'
 import { localIso } from '@/lib/utils'
-import { fmtDue } from '@/lib/recurring'
+import { fmtDue, parseIsoDate } from '@/lib/recurring'
 import { BottomSheet } from './BottomSheet'
 
 // Which due date a payment is for — see paidForChoices / paid_through in recurring.ts.
@@ -11,9 +11,13 @@ interface PickerProps {
   value: string
   onChange: (iso: string) => void
   label?: string
+  /** "late" tags past dues — right when paying, misleading when correcting a past payment. */
+  showLate?: boolean
+  /** The due already on record; tagged "current". */
+  currentIso?: string
 }
 
-export function PaidForPicker({ options, value, onChange, label = 'Paying for' }: PickerProps) {
+export function PaidForPicker({ options, value, onChange, label = 'Paying for', showLate = true, currentIso }: PickerProps) {
   const c = useTheme()
   const today = localIso(new Date())
   return (
@@ -23,7 +27,8 @@ export function PaidForPicker({ options, value, onChange, label = 'Paying for' }
         {options.map(d => {
           const iso = localIso(d)
           const on = iso === value
-          const late = iso < today
+          const late = showLate && iso < today
+          const isCurrent = iso === currentIso
           return (
             <button
               key={iso}
@@ -37,7 +42,9 @@ export function PaidForPicker({ options, value, onChange, label = 'Paying for' }
               }}
             >
               <span style={{ font: '700 13px Plus Jakarta Sans', color: on ? c.accent : c.ink }}>Due {fmtDue(d)}</span>
-              {late && <span style={{ font: '600 10px Plus Jakarta Sans', color: c.warn }}>late</span>}
+              {isCurrent
+                ? <span style={{ font: '600 10px Plus Jakarta Sans', color: c.muted }}>current</span>
+                : late && <span style={{ font: '600 10px Plus Jakarta Sans', color: c.warn }}>late</span>}
             </button>
           )
         })}
@@ -51,12 +58,16 @@ interface SheetProps {
   name: string
   options: Date[]
   current: Date | null
+  /** When the last payment was actually made — named so nobody mistakes this sheet for paying. */
+  lastPaidDate: string | null
+  /** The card action that records a new payment ("Record Contribution", "Mark Paid"). */
+  recordLabel: string
   onClose: () => void
   onSave: (iso: string) => Promise<void>
 }
 
 // Corrects which due the latest payment was for, without recording another payment.
-export function PaidForSheet({ open, name, options, current, onClose, onSave }: SheetProps) {
+export function PaidForSheet({ open, name, options, current, lastPaidDate, recordLabel, onClose, onSave }: SheetProps) {
   const c = useTheme()
   const [value, setValue] = useState('')
   const [saving, setSaving] = useState(false)
@@ -71,25 +82,39 @@ export function PaidForSheet({ open, name, options, current, onClose, onSave }: 
     if (open) { setValue(currentIso); setError(null) }
   }
 
+  // Only a different date is a change; re-saving the current one used to close silently.
+  const changed = !!value && value !== currentIso
+  // Moving the date earlier un-pays the first due after it.
+  const reopened = changed && value < currentIso ? options.find(d => localIso(d) > value) ?? null : null
+
   return (
     <BottomSheet open={open} onClose={onClose} showHelpButton={false} zIndex={300} maxHeight="85svh">
-      <div style={{ font: '800 17px Plus Jakarta Sans', color: c.ink, marginBottom: 6 }}>Which due did you pay?</div>
+      <div style={{ font: '800 17px Plus Jakarta Sans', color: c.ink, marginBottom: 6 }}>Fix your last payment's date</div>
       <div style={{ font: '600 13px Plus Jakarta Sans', color: c.muted, lineHeight: 1.6, marginBottom: 16 }}>
-        Your last <strong style={{ color: c.ink }}>{name}</strong> payment covered this due date. Everything up to it counts as paid; later dues stay in your forecast.
+        This doesn't record a new payment or move money. It only changes which due your
+        last <strong style={{ color: c.ink }}>{name}</strong> payment
+        {lastPaidDate && <> on <strong style={{ color: c.ink }}>{fmtDue(parseIsoDate(lastPaidDate))}</strong></>} counted for.
       </div>
-      <PaidForPicker options={options} value={value} onChange={setValue} label="Last payment was for" />
+      <PaidForPicker options={options} value={value} onChange={setValue} label="Last payment was for" showLate={false} currentIso={currentIso} />
+      {changed && (
+        <div style={{ font: '600 12px Plus Jakarta Sans', color: c.muted, lineHeight: 1.5, marginTop: -6, marginBottom: 14 }}>
+          {reopened
+            ? <>Due {fmtDue(reopened)} becomes unpaid again. Record it with <strong style={{ color: c.ink }}>{recordLabel}</strong>.</>
+            : <>Dues up to {fmtDue(parseIsoDate(value))} will count as paid.</>}
+        </div>
+      )}
       {error && <div style={{ font: '600 12px Plus Jakarta Sans', color: c.bad, marginBottom: 12 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 10 }}>
         <button onClick={onClose} style={{ flex: 1, background: c.surface2, color: c.muted, border: 'none', borderRadius: 12, padding: '13px', font: '700 14px Plus Jakarta Sans', cursor: 'pointer' }}>Cancel</button>
         <button
-          disabled={!value || saving}
+          disabled={!changed || saving}
           onClick={async () => {
             setSaving(true); setError(null)
             try { await onSave(value); onClose() }
             catch (e) { setError((e as { message?: string })?.message || 'Could not save. Try again.') }
             setSaving(false)
           }}
-          style={{ flex: 2, background: c.accent, color: '#fff', border: 'none', borderRadius: 12, padding: '13px', font: '700 14px Plus Jakarta Sans', cursor: saving ? 'not-allowed' : 'pointer', opacity: !value || saving ? 0.6 : 1 }}
+          style={{ flex: 2, background: c.accent, color: '#fff', border: 'none', borderRadius: 12, padding: '13px', font: '700 14px Plus Jakarta Sans', cursor: saving ? 'not-allowed' : 'pointer', opacity: !changed || saving ? 0.6 : 1 }}
         >
           {saving ? 'Saving...' : 'Save'}
         </button>
