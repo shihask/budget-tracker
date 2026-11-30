@@ -7,6 +7,7 @@ import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpre
 import { BottomSheet, HelpText } from './BottomSheet'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { goalProgressInsightWithAI, aiUsagePatch } from '@/lib/gemini'
+import { MintReplyText } from '@/components/mint/MintReplyText'
 import { calcGoalStatus, calcGoalForecast, calcGoalMomentum, calcTargetInfo, MS_MONTH } from '@/lib/goals'
 import type { Goal, GoalType, GoalContribution, DerivedMetrics, Settings, Transaction } from '@/types'
 import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
@@ -811,7 +812,7 @@ export function GoalsSection({
                         </div>
                         <span style={{ font: '700 12px Plus Jakarta Sans', color: '#6366F1' }}>Mint Insight</span>
                       </div>
-                      <div style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }}>{aiInsight}</div>
+                      <MintReplyText text={aiInsight} c={c} style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }} />
                     </div>
                   )}
 

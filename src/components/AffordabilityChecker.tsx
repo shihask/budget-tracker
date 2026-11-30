@@ -6,6 +6,7 @@ import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpre
 import { BottomSheet } from './BottomSheet'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { affordabilityInsightWithAI, goalPlanAdviceWithAI, aiUsagePatch } from '@/lib/gemini'
+import { MintReplyText } from '@/components/mint/MintReplyText'
 import { forecastReady, getForecastDrivers, estimateForecastSalary, daysUntil as forecastDaysUntil } from '@/lib/cashflow'
 import { buildLifestyleForecast, simulateLifestylePurchase, type DailySpendEstimate } from '@/features/forecast/lib/lifestyleForecast'
 import { LOW_CUSHION } from './CashFlowForecastCard'
@@ -1188,7 +1189,7 @@ export function AffordabilityChecker({ state, d, settings, transactions, onUpdat
                             </div>
                             <span style={{ font: '700 12px Plus Jakarta Sans', color: '#6366F1' }}>Mint's Advice</span>
                           </div>
-                          <div style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }}>{goalPlanAI}</div>
+                          <MintReplyText text={goalPlanAI} c={c} style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }} />
                         </div>
                       )}
                     </div>
@@ -1251,9 +1252,7 @@ export function AffordabilityChecker({ state, d, settings, transactions, onUpdat
                   </div>
                   <span style={{ font: '700 12px Plus Jakarta Sans', color: '#6366F1' }}>Mint Insights</span>
                 </div>
-                <div style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }}>
-                  {aiInsight}
-                </div>
+                <MintReplyText text={aiInsight} c={c} style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.6 }} />
               </div>
             )}
 

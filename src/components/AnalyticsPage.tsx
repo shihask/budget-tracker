@@ -8,6 +8,7 @@ import { weeklyTrend, weeklyBars, categorySplit, monthTimeline, journeyData, mon
 import { useAnalyticsLedger } from '@/hooks/useAnalyticsLedger'
 import { AreaTrend } from './Charts'
 import { analyticsInsightWithAI, aiUsagePatch } from '@/lib/gemini'
+import { MintReplyText } from '@/components/mint/MintReplyText'
 import type { AppState, DerivedMetrics, JourneyMilestone, Transaction, Settings } from '@/types'
 import {
   BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -1380,7 +1381,7 @@ export function AnalyticsPage({ state: loadedState, d, userId, allTransactionsLo
                   Regenerate ↺
                 </button>
               </div>
-              <div style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.7 }}>{insight}</div>
+              <MintReplyText text={insight} c={c} style={{ font: '600 13px Plus Jakarta Sans', color: c.ink, lineHeight: 1.7 }} />
             </div>
           )}
 
