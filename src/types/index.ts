@@ -156,9 +156,29 @@ export interface WeeklyBudgetScope {
   transactionIds: string[]
 }
 
+// Emergency fund ledger (supabase/migrations/20261130000001_emergency_fund_ledger.sql).
+// A 'use' with a negative delta takes reserve for an expense; a positive one gives it back.
+export type EmergencyFundEntryKind = 'opening' | 'set_aside' | 'take_out' | 'use' | 'adjust'
+
+export interface EmergencyFundEntry {
+  id: string
+  seq: number
+  user_id?: string
+  entry_date: string
+  kind: EmergencyFundEntryKind
+  delta: number
+  balance_after: number
+  /** The expense a 'use' belongs to; null once that expense is deleted (SET NULL). */
+  transaction_id: string | null
+  note: string | null
+  created_at: string
+}
+
 export interface Settings {
   id: string
   weekly_budget: number
+  /** The reserve. Read-only from the client: it changes only through the
+   *  emergency-fund RPCs (useSupabaseData) — a direct write is refused by a trigger. */
   emergency_fund: number
   salary_date: number | null
   track_credit_cards: boolean

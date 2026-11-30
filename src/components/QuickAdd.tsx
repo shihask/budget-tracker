@@ -24,6 +24,8 @@ import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpre
 import { INCOME_GROUP, TRANSFER_GROUP, BORROWING_GROUP } from '@/lib/constants'
 import { findCategoryMatches, guessCategory, findHistoricalCategory } from '@/lib/categorize'
 import { LinkReimbursementSheet } from './LinkReimbursementSheet'
+import { EmergencyUseField } from './EmergencyUseField'
+import { emergencyFundErrorText, type EmergencyFundResult } from '@/lib/emergency-fund'
 import { ShareWithHouseholdField } from '@/features/household/components/ShareWithHouseholdField'
 import { matchHouseholdCategory, shareBlock, ShareNotConfirmedError, SHARE_BLOCK_TEXT, type HouseholdShareContext } from '@/features/household/lib/share'
 
@@ -152,12 +154,22 @@ interface QuickAddSheetProps {
   /** The user's active household, or null/absent when not in one (or VITE_HOUSEHOLD
    *  is off): "Share with Household" appears only with a household. */
   household?: HouseholdShareContext | null
+  /** "Paid from emergency fund" (docs/claude/emergency-fund.md). Absent hides the switch. */
+  onEmergencyUse?: (input: { clientId: string; transactionId: string; amount: number }) => Promise<EmergencyFundResult>
 }
 
-export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAddCategory, autopilotEnabled: autopilotSetting = false, offline = false, trackBorrowings = true, onUpdateSettings, onBusyChange, defaultTxType, defaultCategoryId, defaultAccountId, defaultEventId, defaultMasterId, onAddMaster, defaultReimbursement, onUploadReceipt, onReceiptFailed, showSmartInputTip, onDismissSmartInputTip, showReimbursementTip, onDismissReimbursementTip, household = null }: QuickAddSheetProps) {
+export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAddCategory, autopilotEnabled: autopilotSetting = false, offline = false, trackBorrowings = true, onUpdateSettings, onBusyChange, defaultTxType, defaultCategoryId, defaultAccountId, defaultEventId, defaultMasterId, onAddMaster, defaultReimbursement, onUploadReceipt, onReceiptFailed, showSmartInputTip, onDismissSmartInputTip, showReimbursementTip, onDismissReimbursementTip, household = null, onEmergencyUse }: QuickAddSheetProps) {
   // "Share with Household": OFF on every open, never remembered. shareKey is this
   // form's idempotency key — reused by a retry, so a lost answer can't double-save.
   const [shareOn, setShareOn] = useState(false)
+  // "Paid from emergency fund": OFF on every open. efClientId is the set_use
+  // idempotency key for this form — a Retry resends it, so it can't take twice.
+  // efFollowUp holds a saved expense whose fund step failed (retryable) or
+  // couldn't run (queued offline): Save is locked so the expense isn't saved twice.
+  const [efOn, setEfOn] = useState(false)
+  const [efClientId, setEfClientId] = useState(() => crypto.randomUUID())
+  const [efFollowUp, setEfFollowUp] = useState<{ tx: Transaction; amount: number; retryable: boolean } | null>(null)
+  const [efBusy, setEfBusy] = useState(false)
   const [shareCategoryId, setShareCategoryId] = useState<string | null>(null)
   const [shareKey, setShareKey] = useState(() => crypto.randomUUID())
   const [sharing, setSharing] = useState(false)
@@ -408,6 +420,10 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setSaveError(null)
       setReceiptSuggestion(null)
       setShareOn(false)
+      setEfOn(false)
+      setEfClientId(crypto.randomUUID())
+      setEfFollowUp(null)
+      setEfBusy(false)
       setShareCategoryId(null)
       setShareKey(crypto.randomUUID())
       setSharing(false)
@@ -659,7 +675,22 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     }
   }
 
+  const runEmergencyUse = (tx: Transaction, amount: number) => {
+    if (!onEmergencyUse) return
+    setEfBusy(true)
+    setSaveError(null)
+    onEmergencyUse({ clientId: efClientId, transactionId: tx.id, amount })
+      .then(() => { setEfFollowUp(null); onClose() })
+      .catch(err => {
+        setEfFollowUp({ tx, amount, retryable: true })
+        setSaveError(`Saved. Couldn’t take it from your emergency fund: ${emergencyFundErrorText(err)}`)
+      })
+      .finally(() => setEfBusy(false))
+  }
+
   const onSubmit = (data: FormValues) => {
+    // The expense is already saved; only Retry / Keep may act now.
+    if (efFollowUp) return
     const receiptToUpload = pendingReceipt
     // Untouched = "when it was recorded" (null), which created_at already says —
     // saves a follow-up write on every ordinary entry.
@@ -744,6 +775,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
           .finally(() => setSharing(false))
         return
       }
+      const useFund = efAvailable && efOn
       const saved = onSave(payload)
       pending = saved
       const withReceipt = (tx: Transaction | undefined) => {
@@ -764,6 +796,21 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
             ? `${err.message} It was saved as ordinary income — edit it to link the expense.`
             : 'Saved, but could not link it to that expense. Edit it to try again.')
         })
+        return
+      }
+      if (useFund) {
+        // Follow-up after mp_execute_transaction (it owns the balance deltas). Hold
+        // the sheet until the fund step is confirmed — never close on a mismatch.
+        saved.then(tx => {
+          withReceipt(tx)
+          if (!tx) { onClose(); return }
+          if (tx.pending_sync) {
+            setEfFollowUp({ tx, amount: data.amount, retryable: false })
+            setSaveError('Saved on this device, but it couldn’t come from your emergency fund until it syncs. Edit it once it’s synced to turn this on.')
+            return
+          }
+          runEmergencyUse(tx, data.amount)
+        }).catch(() => setSaveError('Couldn’t save. Try again.'))
         return
       }
       saved.then(withReceipt)
@@ -839,6 +886,12 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   // split turns sharing off visibly (shareBlocked note) and never saves a share.
   const shareBlockReason = household ? shareBlock({ txType, reimbursing: isReimbursing, split: !!splitLegs, offline }) : null
   const shareActive = !!household && shareOn && shareBlockReason === null
+  // Same rules as mp_emergency_fund_set_use (emergencyUseBlock): a bank / cash /
+  // wallet expense only. Online only (the RPC can't be queued); not with a split
+  // or a household share (their own atomic saves); only when there is a reserve.
+  const emergencyReserve = state.settings.emergency_fund ?? 0
+  const fromIsCard = (state.credit_cards ?? []).some(cc => cc.id === fromAccountId)
+  const efAvailable = isExpense && !!onEmergencyUse && !offline && !splitLegs && !shareActive && !fromIsCard && emergencyReserve > 0
   const shareKind: 'expense' | 'income' = txType === 'income' ? 'income' : 'expense'
   const pickedShareCategory = household?.categories.find(cat => cat.id === shareCategoryId && cat.kind === shareKind && !cat.is_archived)
   const shareCategoryEffective = household
@@ -1586,6 +1639,10 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
               </MoreOptions>
             )}
 
+            {efAvailable && !efFollowUp && (
+              <EmergencyUseField on={efOn} onToggle={setEfOn} reserve={emergencyReserve} amount={amountVal > 0 ? amountVal : 0} />
+            )}
+
             {household && shareBlockReason === null && (
               <ShareWithHouseholdField
                 on={shareOn}
@@ -1616,6 +1673,19 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
               </div>
             )}
 
+            {efFollowUp && (
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" onClick={() => { setEfFollowUp(null); onClose() }} disabled={efBusy} style={{ flex: 1, background: c.surface2, color: c.muted, border: 'none', borderRadius: 14, padding: '12px', font: '700 13px Plus Jakarta Sans', cursor: 'pointer' }}>
+                  {efFollowUp.retryable ? 'Keep without fund' : 'Close'}
+                </button>
+                {efFollowUp.retryable && (
+                  <button type="button" onClick={() => runEmergencyUse(efFollowUp.tx, efFollowUp.amount)} disabled={efBusy} style={{ flex: 2, background: c.warn, color: '#fff', border: 'none', borderRadius: 14, padding: '12px', font: '700 13px Plus Jakarta Sans', cursor: efBusy ? 'not-allowed' : 'pointer', opacity: efBusy ? 0.7 : 1 }}>
+                    {efBusy ? 'Retrying…' : 'Retry'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {isTransfer && transferToAccountId === fromAccountId && fromAccountId && (
               <div style={{ font: '600 12px Plus Jakarta Sans', color: c.bad, textAlign: 'center' }}>
                 From and To accounts must be different
@@ -1623,7 +1693,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
             )}
           </div>
 
-          <button type="submit" disabled={!valid || sharing} aria-busy={sharing || undefined} style={{
+          <button type="submit" disabled={!valid || sharing || !!efFollowUp || efBusy} aria-busy={sharing || efBusy || undefined} style={{
             width: '100%', marginTop: 20, border: 'none', borderRadius: 15, padding: '15px 0',
             font: '800 16px Plus Jakarta Sans', cursor: valid ? 'pointer' : 'not-allowed',
             background: valid ? typeColor : c.faint, color: valid ? '#fff' : c.muted,

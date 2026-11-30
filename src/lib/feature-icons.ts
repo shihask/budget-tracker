@@ -1,7 +1,7 @@
 import {
   Banknote, CalendarClock, CalendarHeart, ChartColumn, ChartPie, ContactRound, CreditCard, HandCoins,
   House, Layers, LayoutDashboard, Leaf, NotebookPen, PiggyBank, Plus, Receipt, Settings, ShoppingCart,
-  Sprout, Tag, Target, TrendingUp, Users, UsersRound, Wallet,
+  ShieldPlus, Sprout, Tag, Target, TrendingUp, Users, UsersRound, Wallet,
   BookOpen, Gift, Heart, Plane, ShoppingBag, ShoppingBasket, Star, Utensils, Wrench, Zap,
   type LucideIcon,
 } from 'lucide-react'
@@ -16,7 +16,7 @@ import type { DashboardSectionId } from '@/types'
  *  a separate thing and stay with their own components. */
 export type FeatureKey =
   | DashboardSectionId
-  | 'transactions' | 'household' | 'grow' | 'plant' | 'masters' | 'categories' | 'settings' | 'create'
+  | 'transactions' | 'emergency_fund' | 'household' | 'grow' | 'plant' | 'masters' | 'categories' | 'settings' | 'create'
 
 export const FEATURE_ICONS: Record<FeatureKey, LucideIcon> = {
   // Places in the Navigation menu
@@ -26,6 +26,7 @@ export const FEATURE_ICONS: Record<FeatureKey, LucideIcon> = {
   commitments:     CalendarClock,
   savings:         PiggyBank,
   borrowing:       HandCoins,
+  emergency_fund:  ShieldPlus,
   credit_cards:    CreditCard,
   events:          CalendarHeart,
   projects:        UsersRound,

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
-import type { AppState, Account, Transaction, Commitment, Group, Category, CreditCard, Goal, GoalContribution, Savings, PlannedExpense, BudgetBucket, ForecastSettings, BudgetStrategySettings, SplitLegInput, UserAchievement, AchievementMetadata, Habit, HabitCompletion, HabitStatus, HabitCompletionStatus, HabitCompletionMetadata, HabitFrequency, LifeEvent, Master } from '@/types'
+import type { AppState, Account, Transaction, Commitment, Group, Category, CreditCard, Goal, GoalContribution, Savings, PlannedExpense, BudgetBucket, ForecastSettings, BudgetStrategySettings, SplitLegInput, UserAchievement, AchievementMetadata, Habit, HabitCompletion, HabitStatus, HabitCompletionStatus, HabitCompletionMetadata, HabitFrequency, LifeEvent, Master, EmergencyFundEntry } from '@/types'
+import { emergencyUseOf, type EmergencyFundResult } from '@/lib/emergency-fund'
 import { evaluateEvent } from '@/lib/achievement-engine'
 import { computeChallengeResultUpdate } from '@/lib/challenge'
 import { computeHabitUpdate, type HabitCounters } from '@/lib/habit-engine'
@@ -609,6 +610,15 @@ export function useSupabaseData(userId: string) {
     return newTx
   }, [userId, setOfflineQueue])
 
+  /** After a delete or edit of an expense, the restore trigger may have moved the
+   *  reserve server-side; re-read it so the dashboard matches. Best effort. */
+  const refreshEmergencyFund = useCallback(async () => {
+    const { data, error } = await supabase.from('settings').select('emergency_fund').eq('user_id', userId).limit(1).single()
+    if (error || !data) return
+    const reserve = Number((data as { emergency_fund: number }).emergency_fund)
+    setState(s => s.settings.emergency_fund === reserve ? s : { ...s, settings: { ...s.settings, emergency_fund: reserve } })
+  }, [userId])
+
   const deleteTransaction = useCallback(async (t: Transaction) => {
     // Either leg of a credit-card-to-bank transfer deletes the whole pair — from
     // any surface (Transactions, Mint, the dashboard). The server derives every
@@ -685,8 +695,10 @@ export function useSupabaseData(userId: string) {
           c.id === ccId ? { ...c, current_balance: c.current_balance + (ccDelta ?? 0) } : c
         ) : s.credit_cards,
       }))
+      // trg_transactions_ef_restore_delete may have given an emergency-fund use back.
+      if (t.transaction_type === 'expense') void refreshEmergencyFund()
     } catch (err) { console.error('Failed to delete transaction:', err); throw err }
-  }, [])
+  }, [refreshEmergencyFund])
 
   // ── Split payments ────────────────────────────────────────────────────────
   // One expense funded by several accounts. Each leg is stored as an ordinary
@@ -743,7 +755,9 @@ export function useSupabaseData(userId: string) {
       credit_cards: cards as CreditCard[] | null,
     }, remaining))
     setOfflineQueue(remaining)
-  }, [userId, setOfflineQueue])
+    // A split leg edited down or deleted may have given an emergency-fund use back.
+    void refreshEmergencyFund()
+  }, [userId, setOfflineQueue, refreshEmergencyFund])
 
   const addSplitTransaction = useCallback(async (
     form: { transaction_date: string; transaction_time?: string | null; description: string; amount: number; category_id: string | null; notes?: string; master_id?: string | null },
@@ -1095,8 +1109,11 @@ export function useSupabaseData(userId: string) {
           return bal !== c.current_balance ? { ...c, current_balance: bal } : c
         }) : s.credit_cards,
       }))
+      // trg_transactions_ef_restore_update gives back a use when an expense is cut
+      // below it or stops being an expense.
+      if (old.transaction_type === 'expense') void refreshEmergencyFund()
     } catch (err) { console.error('Failed to update transaction:', err); throw err }
-  }, [])
+  }, [refreshEmergencyFund])
 
   const addAccount = useCallback(async (form: { name: string; type: string; current_balance: number }) => {
     const { data, error } = await supabase.from('accounts').insert({ ...form, is_active: true, user_id: userId }).select('*').single()
@@ -2218,6 +2235,59 @@ export function useSupabaseData(userId: string) {
     }))
   }, [])
 
+  // ── Emergency fund (docs/claude/emergency-fund.md) ────────────────────────
+  // settings.emergency_fund changes ONLY through these two RPCs and the two
+  // restore triggers on transactions — a direct settings write is refused by
+  // trg_settings_emergency_fund_guard. Every call carries a client id generated
+  // once per user action, so a retry after a lost answer can't move money twice.
+  const applyEmergencyResult = useCallback((data: unknown): EmergencyFundResult => {
+    const r = data as EmergencyFundResult
+    if (typeof r?.reserve === 'number' || typeof r?.reserve === 'string') {
+      const reserve = Number(r.reserve)
+      setState(s => ({ ...s, settings: { ...s.settings, emergency_fund: reserve } }))
+      return { ...r, reserve }
+    }
+    return r
+  }, [])
+
+  /** Set aside / take out (amount = how much) or set exact amount (amount = the new reserve). */
+  const changeEmergencyFund = useCallback(async (input: {
+    clientId: string; kind: 'set_aside' | 'take_out' | 'adjust'; amount: number; date: string; note?: string | null
+  }): Promise<EmergencyFundResult> => {
+    const { data, error } = await supabase.rpc('mp_emergency_fund_change', {
+      p_client_id: input.clientId, p_kind: input.kind, p_amount: input.amount,
+      p_entry_date: input.date, p_note: input.note ?? null,
+    })
+    if (error) throw error
+    return applyEmergencyResult(data)
+  }, [applyEmergencyResult])
+
+  /** "Paid from emergency fund": how much of this expense the fund covers in
+   *  total (0 = none). The server clamps to the reserve; applied_use says what it took. */
+  const setEmergencyUse = useCallback(async (input: { clientId: string; transactionId: string; amount: number }): Promise<EmergencyFundResult> => {
+    const { data, error } = await supabase.rpc('mp_emergency_fund_set_use', {
+      p_client_id: input.clientId, p_transaction_id: input.transactionId, p_amount: input.amount,
+    })
+    if (error) throw error
+    return applyEmergencyResult(data)
+  }, [applyEmergencyResult])
+
+  /** The ledger, newest first. Read on demand (the page, an edit sheet) — never on boot. */
+  const fetchEmergencyLedger = useCallback(async (): Promise<EmergencyFundEntry[]> => {
+    const { data, error } = await supabase.from('emergency_fund_entries')
+      .select('*').eq('user_id', userId).order('seq', { ascending: false }).limit(500)
+    if (error) throw error
+    return ((data ?? []) as EmergencyFundEntry[]).map(e => ({ ...e, delta: Number(e.delta), balance_after: Number(e.balance_after) }))
+  }, [userId])
+
+  /** Net reserve one expense uses now (0 when none, or before the migration). */
+  const fetchEmergencyUse = useCallback(async (transactionId: string): Promise<number> => {
+    const { data, error } = await supabase.from('emergency_fund_entries')
+      .select('transaction_id, delta').eq('user_id', userId).eq('transaction_id', transactionId)
+    if (error) return 0
+    return emergencyUseOf(transactionId, ((data ?? []) as { transaction_id: string; delta: number }[]).map(e => ({ ...e, delta: Number(e.delta) })))
+  }, [userId])
+
   const updateSettings = useCallback(async (patch: Partial<AppState['settings']>) => {
     try {
       await supabase.from('settings').update(patch).eq('id', state.settings.id)
@@ -2797,6 +2867,7 @@ export function useSupabaseData(userId: string) {
     addMaster, updateMaster, deleteMaster, fetchMasterSpend,
     addGoal, updateGoal, deleteGoal, addGoalSavings,
     addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout,
+    changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund,
     updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion,
     unlockAchievement, recordReflection,
     addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency,

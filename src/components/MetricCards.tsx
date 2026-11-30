@@ -3,6 +3,7 @@ import { useTheme } from '@/lib/theme-context'
 import { toneColor, toneSoft } from '@/lib/tokens'
 import { fmt, fmtDate } from '@/lib/utils'
 import { Glyph, type GlyphName } from './Glyph'
+import { FEATURE_ICONS } from '@/lib/feature-icons'
 import type { DerivedMetrics, IncomePattern, Layout } from '@/types'
 import type { ToneKey } from '@/lib/tokens'
 import type { RemainingObligations } from '@/lib/obligations'
@@ -157,6 +158,14 @@ export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmer
 
   let content: React.ReactNode
 
+  // The Emergency Fund tile opens its own page (history, set aside / take out);
+  // every other tile opens its breakdown popup.
+  const openTile = (key: string) => (key === 'emerg' && onEditEmergencyFund) ? onEditEmergencyFund() : setActivePopup(key)
+  // One icon per feature: the Emergency Fund tile wears FEATURE_ICONS.emergency_fund.
+  const tileIcon = (key: string, icon: GlyphName, color: string, size?: number) => key === 'emerg'
+    ? <FEATURE_ICONS.emergency_fund size={size ?? 17} color={color} aria-hidden />
+    : <Glyph name={icon} color={color} size={size} />
+
   if (layout === 'carousel') {
     content = (
       <div style={{
@@ -168,14 +177,14 @@ export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmer
         {metrics.map(m => {
           const col = toneColor(c, m.tone)
           return (
-            <div key={m.key} onClick={() => setActivePopup(m.key)} style={{
+            <div key={m.key} onClick={() => openTile(m.key)} style={{
               scrollSnapAlign: 'start', flex: '0 0 158px',
               background: c.surface, borderRadius: 20, padding: 16,
               border: `1px solid ${c.faint}`, boxShadow: c.cardShadow,
               cursor: 'pointer',
             }}>
               <div style={{ width: 34, height: 34, borderRadius: 11, background: toneSoft(c, m.tone), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Glyph name={m.icon} color={col} />
+                {tileIcon(m.key, m.icon, col)}
               </div>
               <div style={{ font: '600 12px Plus Jakarta Sans', color: c.muted, marginTop: 14 }}>{m.label}</div>
               <div style={{ font: '800 21px Plus Jakarta Sans', color: c.ink, letterSpacing: '-0.02em', marginTop: 3 }}>{m.suffix ? `${m.value}${m.suffix}` : fmt(m.value)}</div>
@@ -191,14 +200,14 @@ export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmer
         {metrics.map((m, i) => {
           const col = toneColor(c, m.tone)
           return (
-            <div key={m.key} onClick={() => setActivePopup(m.key)} style={{
+            <div key={m.key} onClick={() => openTile(m.key)} style={{
               display: 'flex', alignItems: 'center', gap: 12, padding: '12px 12px',
               borderBottom: i < metrics.length - 1 ? `1px solid ${c.faint}` : 'none',
               cursor: 'pointer',
             }}>
               <span style={{ width: 4, height: 30, borderRadius: 4, background: col, flexShrink: 0 }} />
               <div style={{ width: 32, height: 32, borderRadius: 9, background: toneSoft(c, m.tone), flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Glyph name={m.icon} color={col} size={15} />
+                {tileIcon(m.key, m.icon, col, 15)}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ font: '600 14px Plus Jakarta Sans', color: c.ink }}>{m.label}</div>
@@ -217,18 +226,18 @@ export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmer
         {metrics.map(m => {
           const col = toneColor(c, m.tone)
           return (
-            <div key={m.key} onClick={() => setActivePopup(m.key)} style={{
+            <div key={m.key} onClick={() => openTile(m.key)} style={{
               background: c.surface, borderRadius: 20, padding: 15,
               border: `1px solid ${c.faint}`, boxShadow: c.cardShadow,
               position: 'relative', cursor: 'pointer',
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div style={{ width: 34, height: 34, borderRadius: 11, background: toneSoft(c, m.tone), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Glyph name={m.icon} color={col} />
+                  {tileIcon(m.key, m.icon, col)}
                 </div>
-                {(m.key === 'wbudget' && onEditBudget) || (m.key === 'emerg' && onEditEmergencyFund) ? (
+                {m.key === 'wbudget' && onEditBudget ? (
                   <button
-                    onClick={e => { e.stopPropagation(); m.key === 'wbudget' ? onEditBudget!() : onEditEmergencyFund!() }}
+                    onClick={e => { e.stopPropagation(); onEditBudget() }}
                     style={{ width: 26, height: 26, borderRadius: 8, border: 'none', background: toneSoft(c, m.tone), cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={col} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

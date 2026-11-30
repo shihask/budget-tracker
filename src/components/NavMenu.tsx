@@ -9,6 +9,7 @@ interface NavMenuProps {
   onAnalytics: () => void
   onCashflow: () => void
   onCommitments: () => void
+  onEmergencyFund: () => void
   onSavings: () => void
   onBorrowing: () => void
   onCreditCards: () => void
@@ -31,7 +32,7 @@ interface NavMenuProps {
 
 export function NavMenu({
   open, onClose,
-  onTransactions, onAnalytics, onCashflow, onCommitments, onSavings, onBorrowing, onCreditCards, onProjects, onEvents, onCreate, onGrow, onPlant, onMasters, onCategories, onSettings, onHousehold,
+  onTransactions, onAnalytics, onCashflow, onCommitments, onEmergencyFund, onSavings, onBorrowing, onCreditCards, onProjects, onEvents, onCreate, onGrow, onPlant, onMasters, onCategories, onSettings, onHousehold,
   trackSavings, trackBorrowings, trackCreditCards, trackProjects, hasEvents,
 }: NavMenuProps) {
   const c = useTheme()
@@ -46,6 +47,8 @@ export function NavMenu({
     { section: 'Money', id: 'analytics', label: 'Analytics', onClick: onAnalytics },
     { section: 'Money', id: 'cashflow', label: 'Cash Flow Forecast', onClick: onCashflow },
     { section: 'Plan & track', id: 'commitments', label: 'Bills & Obligations', onClick: onCommitments },
+    // Never hidden: every user has a reserve (even ₹0), and this is its only page.
+    { section: 'Plan & track', id: 'emergency_fund', label: 'Emergency Fund', onClick: onEmergencyFund },
     { section: 'Plan & track', id: 'savings', label: 'Savings & Investments', onClick: onSavings, hidden: !trackSavings },
     { section: 'Plan & track', id: 'borrowing', label: 'Lend & Borrow', onClick: onBorrowing, hidden: !trackBorrowings },
     // Gated on the same setting as the dashboard tile — unlike Life Events, credit cards are

@@ -32,6 +32,7 @@ import { BorrowingSection } from '@/components/BorrowingSection'
 import { BorrowingPage } from '@/components/BorrowingPage'
 import { SavingsSection } from '@/components/SavingsSection'
 import { SavingsPage } from '@/components/SavingsPage'
+import { EmergencyFundPage } from '@/components/EmergencyFundPage'
 import { CustomGroupSection, RecentTxns } from '@/components/Sections'
 import { FAB, QuickAddSheet } from '@/components/QuickAdd'
 import { SettingsPage } from '@/components/SettingsPage'
@@ -371,11 +372,9 @@ function AppContent({ session }: { session: Session }) {
   const snoozeNotif = (id: string, duration: SnoozeDuration) => {
     setSnoozeMap(snoozeNotification(session.user.id, id, duration))
   }
-  const [emergencyEditOpen, setEmergencyEditOpen] = useState(false)
-  const [emergencyInput, setEmergencyInput] = useState('')
-  const emergencyAmountRef = useRef<HTMLInputElement | null>(null)
-  const [emergencyAmountFocused, setEmergencyAmountFocused] = useState(false)
-  const [savingEmergency, setSavingEmergency] = useState(false)
+  // The Emergency Fund page. The reserve changes only through its ledger RPCs
+  // (docs/claude/emergency-fund.md) — never updateSettings.
+  const [emergencyFundOpen, setEmergencyFundOpen] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const [excludePromptTxnId, setExcludePromptTxnId] = useState<string | null>(null)
   const [receiptRetry, setReceiptRetry] = useState<{ transaction: Transaction; receipt: PickedReceipt; message: string } | null>(null)
@@ -415,7 +414,7 @@ function AppContent({ session }: { session: Session }) {
     return () => { cancelled = true }
   }, [session.user.id])
 
-  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency } = useSupabaseData(session.user.id)
+  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency, changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse } = useSupabaseData(session.user.id)
 
   // Stages pending sync_events for review — every transaction event lands
   // in needs_review (DedupReviewSheet decides insert/merge/ignore from
@@ -769,7 +768,7 @@ function AppContent({ session }: { session: Session }) {
     !!linkExpensesForId || notificationsOpen || createMenuOpen || commitmentsOpen || borrowingOpen || savingsOpen ||
     creditCardsOpen || accountsOpen || catsOpen || mastersOpen || analyticsOpen || cashflowOpen || projectsOpen || householdOpen || growOpen ||
     achievementsOpen || habitsOpen || reflectionOpen || aaSyncOpen || importStatementOpen || tourOpen || adminOpen ||
-    layoutOpen || budgetEditOpen || emergencyEditOpen || suggestionReviewOpen || !!challengeWin || !!salaryPromptFor
+    layoutOpen || budgetEditOpen || emergencyFundOpen || suggestionReviewOpen || !!challengeWin || !!salaryPromptFor
 
   // Payday and the days after it: ask whether the salary has come in, on a clear
   // dashboard, until one is recorded. "Not yet received" hides it until tomorrow.
@@ -972,7 +971,7 @@ function AppContent({ session }: { session: Session }) {
             WebkitBackdropFilter: 'blur(16px)',
             padding: `env(safe-area-inset-top, 0px) 16px 0`,
             borderBottom: `1px solid ${c.faint}`,
-            display: (txnsOpen || borrowingOpen || analyticsOpen || plantSheetOpen || growOpen || achievementsOpen || habitsOpen || savingsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 'none' : 'block',
+            display: (txnsOpen || borrowingOpen || analyticsOpen || plantSheetOpen || growOpen || achievementsOpen || emergencyFundOpen || habitsOpen || savingsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 'none' : 'block',
           }}>
             <PWAPrompt guest={guest} onSaveGuest={() => setGuestSaveOpen(true)} />
             <Header dark={dark} onToggleTheme={() => setDarkManual(v => !v)} userName={userName} userEmail={userEmail} synced={usingSupabase} onSignOut={handleSignOut} onEditProfile={() => guest ? setGuestSaveOpen(true) : setProfileOpen(true)} onSettings={() => setSettingsOpen(v => !v)} onMasters={() => setMastersOpen(true)} onCategories={() => setCatsOpen(true)} notificationCount={notificationCount} onNotifications={() => { markNotificationsRead(); setNotificationsOpen(true) }} onTour={() => setTourOpen(true)} onAdmin={isAdmin ? () => setAdminOpen(true) : undefined}
@@ -980,6 +979,7 @@ function AppContent({ session }: { session: Session }) {
               onAnalytics={() => setAnalyticsOpen(true)}
               onCashflow={() => setCashflowOpen(true)}
               onCommitments={() => { setCommitmentsAddOnOpen(false); setCommitmentsOpen(true) }}
+              onEmergencyFund={() => setEmergencyFundOpen(true)}
               onSavings={() => { setSavingsAddOnOpen(false); setSavingsOpen(true) }}
               onBorrowing={() => { setBorrowingAddOnOpen(false); setBorrowingOpen(true) }}
               onCreditCards={() => setCreditCardsOpen(true)}
@@ -1105,7 +1105,7 @@ function AppContent({ session }: { session: Session }) {
                     case 'metrics':
                       el = <div>
                         <SectionTitle action="Customize" onAction={() => setLayoutOpen(true)} onInfo={() => setMetricsInfoOpen(true)}>Your money</SectionTitle>
-                        <MetricCards d={d} layout={layout} incomePattern={getIncomePattern(state.settings)} onEditBudget={() => setBudgetEditOpen(true)} onEditEmergencyFund={() => { setEmergencyInput(String(state.settings.emergency_fund)); setEmergencyEditOpen(true) }} commitmentItems={state.commitments.filter(c => c.is_active !== false && c.remaining > 0).map(c => ({ name: c.name, remaining: c.remaining }))} accountItems={state.accounts.filter(a => a.is_active).map(a => ({ name: a.name, balance: a.current_balance }))} obligationBreakdown={d.obligationBreakdown} infoOpen={metricsInfoOpen} onInfoClose={() => setMetricsInfoOpen(false)} />
+                        <MetricCards d={d} layout={layout} incomePattern={getIncomePattern(state.settings)} onEditBudget={() => setBudgetEditOpen(true)} onEditEmergencyFund={() => setEmergencyFundOpen(true)} commitmentItems={state.commitments.filter(c => c.is_active !== false && c.remaining > 0).map(c => ({ name: c.name, remaining: c.remaining }))} accountItems={state.accounts.filter(a => a.is_active).map(a => ({ name: a.name, balance: a.current_balance }))} obligationBreakdown={d.obligationBreakdown} infoOpen={metricsInfoOpen} onInfoClose={() => setMetricsInfoOpen(false)} />
                       </div>
                       break
                     case 'analytics':
@@ -1284,7 +1284,7 @@ function AppContent({ session }: { session: Session }) {
 
           {/* Quick Add Sheet */}
           <div style={{ position: 'fixed', inset: 0, maxWidth: W, margin: '0 auto', pointerEvents: sheetOpen ? 'auto' : 'none', zIndex: 150 }}>
-            <QuickAddSheet household={householdBell.share} offline={!online} onAddMaster={addMaster} open={sheetOpen} onClose={() => { setSheetOpen(false); setSheetDefaultType(undefined); setSheetDefaultCategoryId(undefined); setSheetDefaultAccountId(undefined); setSheetReimbursement(undefined) }} onSave={handleSave} onSaveSplit={handleSaveSplit} state={state} onAddCategory={addCategory} autopilotEnabled={state.settings.autopilot_enabled ?? false} trackBorrowings={state.settings.track_borrowings ?? true} onUpdateSettings={updateSettings} onBusyChange={setAiProcessing} defaultTxType={sheetDefaultType} defaultCategoryId={sheetDefaultCategoryId} defaultAccountId={sheetDefaultAccountId} defaultReimbursement={sheetReimbursement} onUploadReceipt={guest ? undefined : uploadReceipt} onReceiptFailed={(tx, receipt, err) => setReceiptRetry({ transaction: tx, receipt, message: receiptFailureMessage(err) })} showSmartInputTip={!smartInputTipSeen} onDismissSmartInputTip={dismissSmartInputTip} showReimbursementTip={!reimbursementTipSeen} onDismissReimbursementTip={dismissReimbursementTip} />
+            <QuickAddSheet household={householdBell.share} offline={!online} onEmergencyUse={setEmergencyUse} onAddMaster={addMaster} open={sheetOpen} onClose={() => { setSheetOpen(false); setSheetDefaultType(undefined); setSheetDefaultCategoryId(undefined); setSheetDefaultAccountId(undefined); setSheetReimbursement(undefined) }} onSave={handleSave} onSaveSplit={handleSaveSplit} state={state} onAddCategory={addCategory} autopilotEnabled={state.settings.autopilot_enabled ?? false} trackBorrowings={state.settings.track_borrowings ?? true} onUpdateSettings={updateSettings} onBusyChange={setAiProcessing} defaultTxType={sheetDefaultType} defaultCategoryId={sheetDefaultCategoryId} defaultAccountId={sheetDefaultAccountId} defaultReimbursement={sheetReimbursement} onUploadReceipt={guest ? undefined : uploadReceipt} onReceiptFailed={(tx, receipt, err) => setReceiptRetry({ transaction: tx, receipt, message: receiptFailureMessage(err) })} showSmartInputTip={!smartInputTipSeen} onDismissSmartInputTip={dismissSmartInputTip} showReimbursementTip={!reimbursementTipSeen} onDismissReimbursementTip={dismissReimbursementTip} />
           </div>
 
           <CreateMenuSheet
@@ -1435,8 +1435,8 @@ function AppContent({ session }: { session: Session }) {
           {/* Dim overlay: sits between main content and overlay pages, fades with swipe progress */}
           <div style={{
             position: 'fixed', inset: 0, zIndex: 99,
-            background: `rgba(0,0,0,${(txnsOpen || settingsOpen || borrowingOpen || plantSheetOpen || growOpen || achievementsOpen || habitsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || savingsOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 0.4 * (1 - swipePct) : 0})`,
-            pointerEvents: (txnsOpen || settingsOpen || borrowingOpen || plantSheetOpen || growOpen || achievementsOpen || habitsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || savingsOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 'auto' : 'none',
+            background: `rgba(0,0,0,${(txnsOpen || settingsOpen || borrowingOpen || plantSheetOpen || growOpen || achievementsOpen || emergencyFundOpen || habitsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || savingsOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 0.4 * (1 - swipePct) : 0})`,
+            pointerEvents: (txnsOpen || settingsOpen || borrowingOpen || plantSheetOpen || growOpen || achievementsOpen || emergencyFundOpen || habitsOpen || commitmentsOpen || cashflowOpen || projectsOpen || householdOpen || eventsListOpen || savingsOpen || catsOpen || mastersOpen || creditCardsOpen || accountsOpen || adminOpen) ? 'auto' : 'none',
             transition: (swipePct > 0 && swipePct < 1) ? 'none' : 'background 0.28s cubic-bezier(0.32,0.72,0,1)',
           }} />
 
@@ -1473,7 +1473,7 @@ function AppContent({ session }: { session: Session }) {
           )}
 
           {txnsOpen && (
-            <TransactionsPage state={state} onDelete={deleteTransaction} onUpdate={updateTransaction} onClose={() => { setTxnsOpen(false); setDashEditTx(null); setTxnsInitialFilters(null) }} dark={dark} onToggleTheme={() => setDarkManual(v => !v)} userName={userName} userEmail={userEmail} synced={usingSupabase} onSignOut={handleSignOut} onSettings={() => setSettingsOpen(true)} onCategories={() => setCatsOpen(true)} onAddCategory={addCategory} onAddMaster={addMaster} onAddEvent={addEvent} onReversePayment={reversePayment} onDeleteSavings={deleteSavings} initialEditTx={dashEditTx} initialFilters={txnsInitialFilters} onSwipeProgress={setSwipePct} onAdd={() => setSheetOpen(true)} onToggleChallengeExclusion={toggleChallengeExclusion} allTransactionsLoaded={allTransactionsLoaded} loadingMore={loadingMore} onLoadMore={loadMoreTransactions} onSearchTransactions={searchTransactions} onUploadReceipt={guest ? undefined : uploadReceipt} onRemoveReceipt={removeReceipt} getReceiptUrl={getReceiptUrl} userId={session.user.id} onUpdateSplitGroup={updateSplitGroup} onDeleteSplitGroup={deleteSplitGroup} onDeleteSplitLeg={deleteSplitLeg} onRecordReimbursement={(expense, remaining) => { setSheetDefaultType('income'); setSheetReimbursement({ targetId: expense.id, remaining }); setSheetOpen(true) }} household={householdBell.share} />
+            <TransactionsPage state={state} onDelete={deleteTransaction} onUpdate={updateTransaction} onClose={() => { setTxnsOpen(false); setDashEditTx(null); setTxnsInitialFilters(null) }} dark={dark} onToggleTheme={() => setDarkManual(v => !v)} userName={userName} userEmail={userEmail} synced={usingSupabase} onSignOut={handleSignOut} onSettings={() => setSettingsOpen(true)} onCategories={() => setCatsOpen(true)} onAddCategory={addCategory} onAddMaster={addMaster} onAddEvent={addEvent} onReversePayment={reversePayment} onDeleteSavings={deleteSavings} initialEditTx={dashEditTx} initialFilters={txnsInitialFilters} onSwipeProgress={setSwipePct} onAdd={() => setSheetOpen(true)} onToggleChallengeExclusion={toggleChallengeExclusion} allTransactionsLoaded={allTransactionsLoaded} loadingMore={loadingMore} onLoadMore={loadMoreTransactions} onSearchTransactions={searchTransactions} onUploadReceipt={guest ? undefined : uploadReceipt} onRemoveReceipt={removeReceipt} getReceiptUrl={getReceiptUrl} userId={session.user.id} onUpdateSplitGroup={updateSplitGroup} onDeleteSplitGroup={deleteSplitGroup} onDeleteSplitLeg={deleteSplitLeg} onRecordReimbursement={(expense, remaining) => { setSheetDefaultType('income'); setSheetReimbursement({ targetId: expense.id, remaining }); setSheetOpen(true) }} household={householdBell.share} onEmergencyUse={online ? setEmergencyUse : undefined} fetchEmergencyUse={fetchEmergencyUse} />
           )}
 
           {commitmentsOpen && (
@@ -1816,6 +1816,17 @@ function AppContent({ session }: { session: Session }) {
 
         {growOpen && <GrowPage open={growOpen} onClose={() => setGrowOpen(false)} state={state} d={d} challenge={challenge} insights={growInsights} onUpdateSettings={updateSettings} onOpenSalaryDateEdit={() => setBudgetEditOpen(true)} onOpenPlant={() => setPlantSheetOpen(true)} onOpenAchievements={() => setAchievementsOpen(true)} onOpenHabits={() => setHabitsOpen(true)} onGoalContribution={async (goalId, amount) => { await addGoalSavings(goalId, amount, 'daily_challenge') }} onRecordReflection={recordReflection} onRecordHabitCompletion={recordHabitCompletion} onOpenChat={msg => { setPendingChatMessage(msg); setChatOpen(true) }} dark={dark} onToggleTheme={() => setDarkManual(v => !v)} userName={userName} userEmail={userEmail} synced={usingSupabase} onSignOut={handleSignOut} onSwipeProgress={setSwipePct} />}
 
+        {emergencyFundOpen && (
+          <EmergencyFundPage
+            open={emergencyFundOpen}
+            onClose={() => setEmergencyFundOpen(false)}
+            state={state}
+            onChange={changeEmergencyFund}
+            fetchLedger={fetchEmergencyLedger}
+            onOpenExpense={t => { setEmergencyFundOpen(false); setDashEditTx(t); setTxnsOpen(true) }}
+            onSwipeProgress={setSwipePct}
+          />
+        )}
         {achievementsOpen && <AchievementsPage open={achievementsOpen} onClose={() => setAchievementsOpen(false)} state={state} onSwipeProgress={setSwipePct} />}
 
         {habitsOpen && <HabitsPage open={habitsOpen} onClose={() => setHabitsOpen(false)} state={state} onAddHabit={async (form) => { await addHabit(form) }} onSetHabitStatus={setHabitStatus} onSwipeProgress={setSwipePct} />}
@@ -1926,51 +1937,6 @@ function AppContent({ session }: { session: Session }) {
           })()}
         </BottomSheet>
 
-        <BottomSheet open={emergencyEditOpen} onClose={() => setEmergencyEditOpen(false)} zIndex={300}>
-              <div style={{ font: '800 18px Plus Jakarta Sans', color: c.ink, marginBottom: 4, letterSpacing: '-0.02em' }}>Emergency Fund</div>
-              <div style={{ font: '600 12px Plus Jakarta Sans', color: c.muted, marginBottom: 18 }}>Amount reserved and excluded from spendable balance</div>
-              <div style={{ marginBottom: 14 }}>
-              <div style={{ position: 'relative' }}>
-                <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', font: '700 14px Plus Jakarta Sans', color: c.muted, pointerEvents: 'none' }}>₹</span>
-                <input
-                  ref={emergencyAmountRef}
-                  type="text" inputMode="decimal" autoFocus
-                  value={emergencyInput}
-                  onChange={e => setEmergencyInput(sanitizeAmountInput(e.target.value))}
-                  onFocus={e => { selectOnFocus(e.target); setEmergencyAmountFocused(true) }}
-                  onBlur={e => {
-                    setEmergencyAmountFocused(false)
-                    const r = evaluateAmountExpression(e.target.value)
-                    setEmergencyInput(r === null ? '' : String(round2(r)))
-                  }}
-                  onKeyDown={async e => {
-                    if (e.key === 'Enter') {
-                      const v = evaluateAmountExpression(emergencyInput)
-                      if (v !== null && v >= 0) { setSavingEmergency(true); try { await updateSettings({ emergency_fund: round2(v) }); setEmergencyEditOpen(false) } catch (_) {} setSavingEmergency(false) }
-                    }
-                  }}
-                  style={{ width: '100%', boxSizing: 'border-box', background: c.surface2, border: `1.5px solid ${c.faint}`, borderRadius: 13, padding: '13px 14px 13px 30px', font: '800 18px Plus Jakarta Sans', color: c.ink, outline: 'none' }}
-                />
-              </div>
-                {emergencyAmountFocused && <AmountOperatorRow inputRef={emergencyAmountRef} onChange={setEmergencyInput} />}
-              </div>
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button onClick={() => setEmergencyEditOpen(false)} style={{ flex: 1, background: c.surface2, color: c.muted, border: 'none', borderRadius: 14, padding: '14px', font: '700 14px Plus Jakarta Sans', cursor: 'pointer' }}>Cancel</button>
-                <button
-                  disabled={savingEmergency}
-                  onClick={async () => {
-                    const v = evaluateAmountExpression(emergencyInput)
-                    if (v === null || v < 0) return
-                    setSavingEmergency(true)
-                    try { await updateSettings({ emergency_fund: round2(v) }); setEmergencyEditOpen(false) } catch (_) {}
-                    setSavingEmergency(false)
-                  }}
-                  style={{ flex: 2, background: c.warn, color: '#fff', border: 'none', borderRadius: 14, padding: '14px', font: '700 14px Plus Jakarta Sans', cursor: savingEmergency ? 'not-allowed' : 'pointer', opacity: savingEmergency ? 0.7 : 1 }}
-                >
-                  {savingEmergency ? 'Saving...' : 'Save Emergency Fund'}
-                </button>
-              </div>
-        </BottomSheet>
         {guest && (<>
           <BottomSheet open={guestSavePromptOpen} onClose={() => setGuestSavePromptOpen(false)} showHelpButton={false} zIndex={205}>
             <div style={{ padding: '0 4px 16px' }}>

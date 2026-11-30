@@ -28,6 +28,8 @@ import { SplitLegsEditor } from './SplitLegsEditor'
 import type { Master, AppState, Transaction, TransactionType, SplitLegInput, LifeEvent } from '@/types'
 import { reimbursementsFor, reimbursementSummary, remainingReimbursable, reimbursedTotals } from '@/lib/reimbursements'
 import { LinkReimbursementSheet } from './LinkReimbursementSheet'
+import { EmergencyUseField } from './EmergencyUseField'
+import { emergencyUseBlock, emergencyFundErrorText, type EmergencyFundResult } from '@/lib/emergency-fund'
 import { useTransactionSearch, type SearchTransactionsFn } from '@/hooks/useTransactionSearch'
 import { SEARCH_MAX_ROWS } from '@/lib/transactionFilters'
 import type { PickedReceipt } from '@/lib/imageCompress'
@@ -110,6 +112,10 @@ interface TransactionsPageProps {
   /** Set only while the user is in an active household: rows then show whether
    *  they're shared, and an unshared one can be shared from its icon. */
   household?: HouseholdShareContext | null
+  /** "Paid from emergency fund" on an edited expense. Absent (offline) hides the switch. */
+  onEmergencyUse?: (input: { clientId: string; transactionId: string; amount: number }) => Promise<EmergencyFundResult>
+  /** What an expense already takes from the fund — read when its edit sheet opens. */
+  fetchEmergencyUse?: (transactionId: string) => Promise<number>
 }
 
 type SplitEditState = {
@@ -122,7 +128,7 @@ type SplitEditState = {
   originalLegIds: string[]
 }
 
-export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipeProgress, dark, onToggleTheme, userName, userEmail, synced, onSignOut, onSettings, onCategories, onAddCategory, onAddMaster, onAddEvent, onReversePayment, onDeleteSavings, initialEditTx, initialFilters, onAdd, onToggleChallengeExclusion, allTransactionsLoaded, loadingMore, onLoadMore, onSearchTransactions, onUploadReceipt, onRemoveReceipt, getReceiptUrl, userId, onUpdateSplitGroup, onDeleteSplitGroup, onDeleteSplitLeg, onRecordReimbursement, household }: TransactionsPageProps) {
+export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipeProgress, dark, onToggleTheme, userName, userEmail, synced, onSignOut, onSettings, onCategories, onAddCategory, onAddMaster, onAddEvent, onReversePayment, onDeleteSavings, initialEditTx, initialFilters, onAdd, onToggleChallengeExclusion, allTransactionsLoaded, loadingMore, onLoadMore, onSearchTransactions, onUploadReceipt, onRemoveReceipt, getReceiptUrl, userId, onUpdateSplitGroup, onDeleteSplitGroup, onDeleteSplitLeg, onRecordReimbursement, household, onEmergencyUse, fetchEmergencyUse }: TransactionsPageProps) {
   const c = useTheme()
   const { sharedIds, share: shareWithHousehold } = useSharedTransactions({ enabled: !!household })
   const [shareTx, setShareTx] = useState<ShareableTransaction | null>(null)
@@ -188,6 +194,13 @@ export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipePr
   const [receiptError, setReceiptError] = useState<string | null>(null)
   const [lastSavedForm, setLastSavedForm] = useState<SavedFormSnapshot | null>(null)
   const [saving, setSaving] = useState(false)
+  // Emergency fund on the edited expense: efUse = what it takes now (null while
+  // loading / not an expense), efOn = the switch. efRequest keeps one idempotency
+  // key per (expense, wanted amount), reused by a Save-again retry.
+  const [efUse, setEfUse] = useState<number | null>(null)
+  const [efOn, setEfOn] = useState(false)
+  const efRequest = useRef<{ key: string; id: string } | null>(null)
+  const efLoadFor = useRef<string | null>(null)
   const [quickCatTx, setQuickCatTx] = useState<Transaction | null>(null)
   const [quickCatId, setQuickCatId] = useState('')
   const [quickCatSaving, setQuickCatSaving] = useState(false)
@@ -513,6 +526,14 @@ export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipePr
     setRemoveReceiptFlag(false)
     setReceiptError(null)
     setLastSavedForm(null)
+    setEfUse(null); setEfOn(false); efRequest.current = null
+    efLoadFor.current = t.id
+    if (t.transaction_type === 'expense' && fetchEmergencyUse) {
+      fetchEmergencyUse(t.id).then(u => {
+        if (efLoadFor.current !== t.id) return   // another sheet opened meanwhile
+        setEfUse(u); setEfOn(u > 0)
+      })
+    }
   }
 
   const closeEdit = () => {
@@ -618,6 +639,28 @@ export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipePr
         setReceiptError(msg)
         setSaving(false)
         return
+      }
+    }
+
+    // Emergency fund follow-up (repo rule: links after the RPC that owns balances).
+    // Only when the switch or the amount changed; a cut below the use and a type
+    // change are already handled by trg_transactions_ef_restore_update. A failure
+    // keeps the sheet open: Save again skips the unchanged core update and resends
+    // this with the same key.
+    if (efUse !== null && onEmergencyUse && form.transaction_type === 'expense') {
+      const wasOn = efUse > 0
+      const want = efOn ? amount : 0
+      if (efOn !== wasOn || (efOn && amount !== editingTx.amount)) {
+        const key = `${editingTx.id}:${want}`
+        if (efRequest.current?.key !== key) efRequest.current = { key, id: crypto.randomUUID() }
+        try {
+          const r = await onEmergencyUse({ clientId: efRequest.current.id, transactionId: editingTx.id, amount: want })
+          setEfUse(Number(r.applied_use ?? want))
+        } catch (err) {
+          setReceiptError(`Saved. Couldn’t update the emergency fund: ${emergencyFundErrorText(err)} Tap Save Changes to retry.`)
+          setSaving(false)
+          return
+        }
       }
     }
 
@@ -1500,6 +1543,28 @@ export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipePr
                   >
                     {isExcluded ? 'Excluded' : 'Exclude'}
                   </button>
+                </div>
+              )
+            })()}
+
+            {editForm.transaction_type === 'expense' && efUse !== null && onEmergencyUse && editingTx && (() => {
+              const reserve = state.settings.emergency_fund ?? 0
+              const fromIsCard = (state.credit_cards ?? []).some(cc => cc.id === editForm.from_account_id)
+              const blocked = emergencyUseBlock({
+                transaction_type: 'expense', fee_for: editingTx.fee_for ?? null,
+                credit_card_id: fromIsCard ? editForm.from_account_id : null,
+                from_account_id: fromIsCard ? null : (editForm.from_account_id || null),
+              })
+              // Show while it applies: an eligible expense with a reserve to draw on,
+              // or one that already uses the fund (so it can be turned off).
+              if ((blocked || !(reserve > 0)) && !(efUse > 0)) return null
+              const editAmount = evaluateAmountExpression(editForm.amount) ?? 0
+              return (
+                <div style={{ marginTop: 16 }}>
+                  <EmergencyUseField on={efOn} onToggle={setEfOn} reserve={reserve} amount={editAmount > 0 ? round2(editAmount) : 0} currentUse={efUse} disabled={!!blocked && !efOn} />
+                  {blocked && efOn && (
+                    <div style={{ font: '600 12px Plus Jakarta Sans', color: c.bad, marginTop: 6 }}>{blocked} Turn this off to save.</div>
+                  )}
                 </div>
               )
             })()}

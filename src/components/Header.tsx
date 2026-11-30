@@ -24,6 +24,7 @@ interface HeaderProps {
   onAnalytics: () => void
   onCashflow: () => void
   onCommitments: () => void
+  onEmergencyFund: () => void
   onSavings: () => void
   onBorrowing: () => void
   onCreditCards: () => void
@@ -42,7 +43,7 @@ interface HeaderProps {
 
 export function Header({
   dark, onToggleTheme, userName, userEmail, synced, onSignOut, onEditProfile, onSettings, onMasters, onCategories, notificationCount = 0, onNotifications, onTour, onAdmin,
-  onTransactions, onAnalytics, onCashflow, onCommitments, onSavings, onBorrowing, onCreditCards, onProjects, onEvents, onCreate, onGrow, onPlant, onHousehold,
+  onTransactions, onAnalytics, onCashflow, onCommitments, onEmergencyFund, onSavings, onBorrowing, onCreditCards, onProjects, onEvents, onCreate, onGrow, onPlant, onHousehold,
   trackSavings, trackBorrowings, trackCreditCards, trackProjects, hasEvents,
 }: HeaderProps) {
   const c = useTheme()
@@ -301,6 +302,7 @@ export function Header({
         onAnalytics={onAnalytics}
         onCashflow={onCashflow}
         onCommitments={onCommitments}
+        onEmergencyFund={onEmergencyFund}
         onSavings={onSavings}
         onBorrowing={onBorrowing}
         onCreditCards={onCreditCards}
