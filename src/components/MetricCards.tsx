@@ -44,7 +44,8 @@ function buildFormula(key: string, d: DerivedMetrics, commitmentItems?: Commitme
     case 'free': {
       const timeline = d.cashFlowSummary?.timelineEvents ?? []
       return [
-        { label: 'Balance today', value: d.availableBalance },
+        { label: 'Actual balance', value: d.actualBalance },
+        ...(d.emergencyFund > 0 ? [{ label: 'Emergency fund', value: -d.emergencyFund, muted: true }] : []),
         ...timeline.map(p => ({
           label: `${p.event.title} (${fmtDate(p.event.date)})`,
           value: p.event.type === 'income' ? p.event.amount : -p.event.amount,
@@ -384,9 +385,15 @@ export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmer
             ) : activeMetric.key === 'free' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px' }}>
-                  <span style={{ font: '600 13px Plus Jakarta Sans', color: c.ink }}>Balance today</span>
-                  <span style={{ font: '700 13px Plus Jakarta Sans', color: c.ink }}>{fmt(d.availableBalance)}</span>
+                  <span style={{ font: '600 13px Plus Jakarta Sans', color: c.ink }}>Actual balance</span>
+                  <span style={{ font: '700 13px Plus Jakarta Sans', color: c.ink }}>{fmt(d.actualBalance)}</span>
                 </div>
+                {d.emergencyFund > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 10px' }}>
+                    <span style={{ font: '500 12px Plus Jakarta Sans', color: c.muted, flex: 1, minWidth: 0, marginRight: 8 }}>Emergency fund</span>
+                    <span style={{ font: '600 12px Plus Jakarta Sans', color: c.ink, flexShrink: 0 }}>{fmt(-d.emergencyFund)}</span>
+                  </div>
+                )}
                 {(d.cashFlowSummary?.timelineEvents ?? []).map((p, i) => (
                   <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 10px' }}>
                     <span style={{ font: '500 12px Plus Jakarta Sans', color: c.muted, flex: 1, minWidth: 0, marginRight: 8 }}>
