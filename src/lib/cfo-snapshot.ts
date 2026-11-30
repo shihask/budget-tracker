@@ -80,7 +80,8 @@ export interface CfoSnapshot {
   mandatoryTotal: number
   flexibleTotal: number
   // Unbilled credit-card-to-bank principal the forecast holds back
-  // (cashflow.ts 'card-advance'). Borrowed cash sitting in liquidCash: it comes
+  // (cashflow.ts 'card-advance', dated on its next bill's due date — counted only
+  // when that falls before income). Borrowed cash sitting in liquidCash: it comes
   // off free money, but it is not a bill — never in obligations, the runway or
   // Today's Decision.
   cardAdvanceHeld: number
@@ -373,7 +374,7 @@ export function buildMonthStory(state: AppState, d: DerivedMetrics, decision: Cf
 export function equationFacts(s: CfoSnapshot): string {
   return [
     `CashFlow: liquid ${inr(s.liquidCash)} − emergency ${inr(s.emergencyFund)} − cards ${inr(s.cardTotal)} − fixed ${inr(s.fixedTotal)}${s.cardAdvanceHeld > 0 ? ` − borrowed card cash ${inr(s.cardAdvanceHeld)}` : ''} = free ${inr(s.freeMoney)}`,
-    s.cardAdvanceHeld > 0 ? `CardAdvance: ${inr(s.cardAdvanceHeld)} in the bank was moved from a credit card (borrowed, NOT income); it is held back until the card statement bills it` : '',
+    s.cardAdvanceHeld > 0 ? `CardAdvance: ${inr(s.cardAdvanceHeld)} in the bank was moved from a credit card (borrowed, NOT income); it is owed on the card bill after the next statement, which falls due ${s.nextIncomeDate ? `before ${s.incomeLabel}` : "within the forecast"}, so it is reserved` : '',
     `FundingGap: ${inr(s.fundingGap)}${s.nextIncomeDate ? ` before ${s.incomeLabel} on ${shortDate(s.nextIncomeDate)}` : ' (next income date unknown — next 30 days)'} — a one-time amount needed, NOT a weekly or monthly rate`,
     s.runway.runsShortOn ? `BillRunway: runs short on ${shortDate(s.runway.runsShortOn)} (scheduled bills only, excludes day-to-day spending)` : 'BillRunway: all scheduled bills before income are covered',
     s.flexibleTotal > 0 ? `FlexibleSavings: ${inr(s.flexibleTotal)} (pause-able, NOT in free money) → after-savings ${inr(s.afterSavings)}` : '',

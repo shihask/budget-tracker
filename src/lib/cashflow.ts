@@ -19,7 +19,7 @@ export interface CashFlowEvent {
   amount: number
   type: 'income' | 'expense'
   // 'card-advance' = borrowed cash from a credit-card-to-bank transfer, held back
-  // until its statement bills it — not a bill (see the card loop below).
+  // on the due date of the bill it will land on — not a bill yet (see the card loop below).
   source: 'salary' | 'commitment' | 'saving' | 'card' | 'card-advance' | 'borrowing' | 'planned' | 'lifestyle'
   category_id?: string | null
   card_id?: string
@@ -388,19 +388,22 @@ export function buildCashFlowForecast(state: AppState, derived: DerivedMetrics, 
       const todayIso = isoOf(today)
       pushBill(billing.statementDueDate < todayIso ? todayIso : billing.statementDueDate, `${cc.name} bill`, billing.billedAmount)
 
+      // Unbilled debt is statemented at the next bill date and falls due one due-day later.
+      const nextBill = new Date(billing.nextBillDate + 'T00:00:00')
+      const afterBill = new Date(nextBill.getFullYear(), nextBill.getMonth(), nextBill.getDate() + 1)
+      const nextBillDue = nextDueDate(cc.due_day, afterBill)
       if (opts?.includeUnbilledCards) {
-        const nextBill = new Date(billing.nextBillDate + 'T00:00:00')
-        const afterBill = new Date(nextBill.getFullYear(), nextBill.getMonth(), nextBill.getDate() + 1)
-        pushBill(isoOf(nextDueDate(cc.due_day, afterBill)), `${cc.name} next bill`, billing.unbilledAmount)
+        pushBill(isoOf(nextBillDue), `${cc.name} next bill`, billing.unbilledAmount)
       } else {
         // Credit-card-to-bank principal not billed yet. The transfer raised a bank
-        // balance with borrowed money; held back from today until the statement
-        // bills it, so it never becomes free money. Skipped above, where the
-        // unbilled "next bill" already carries it. One definition:
-        // unbilledCardAdvance (src/lib/card-transfer.ts).
+        // balance with borrowed money; it is reserved on the due date of the bill it
+        // will land on — the same date and horizon rule as every other card bill, so
+        // it reads the same before and after the statement generates (income due
+        // before that date covers it). Skipped above, where the unbilled "next bill"
+        // already carries it. One definition: unbilledCardAdvance (src/lib/card-transfer.ts).
         const held = Math.round(unbilledCardAdvance(cc, state.transactions, billing))
-        if (held > 0) {
-          events.push({ date: todayIso, title: `${cc.name} cash advance`, amount: held, type: 'expense', source: 'card-advance', card_id: cc.id })
+        if (held > 0 && nextBillDue >= today && nextBillDue <= horizon) {
+          events.push({ date: isoOf(nextBillDue), title: `${cc.name} cash advance`, amount: held, type: 'expense', source: 'card-advance', card_id: cc.id })
         }
       }
     }

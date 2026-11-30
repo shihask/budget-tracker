@@ -64,7 +64,7 @@ const card = (o: Partial<CreditCard> = {}): CreditCard => ({
   bill_day: 15, due_day: 5, current_balance: 10000, is_active: true, ...o,
 })
 
-function makeState(o: { bank?: number; cards?: CreditCard[]; txns?: Transaction[]; settings?: Partial<AppState['settings']>; accounts?: AppState['accounts'] } = {}): AppState {
+function makeState(o: { bank?: number; cards?: CreditCard[]; txns?: Transaction[]; settings?: Partial<AppState['settings']>; accounts?: AppState['accounts']; days?: number } = {}): AppState {
   return {
     accounts: o.accounts ?? [
       { id: HDFC, name: 'HDFC Savings', type: 'bank', current_balance: o.bank ?? 20000, is_active: true },
@@ -79,7 +79,7 @@ function makeState(o: { bank?: number; cards?: CreditCard[]; txns?: Transaction[
       cycle_start_free_money: null, cycle_snapshot_key: null,
       ...o.settings,
     },
-    forecast_settings: { id: 'fs1', enabled: true, days: 30, commitment_ids: null, savings_ids: null, salary_override: null, forecast_mode: 'planned' },
+    forecast_settings: { id: 'fs1', enabled: true, days: o.days ?? 60, commitment_ids: null, savings_ids: null, salary_override: null, forecast_mode: 'planned' },
     budget_strategy_settings: { id: 'bs1', budget_strategy: 'balanced', custom_needs_pct: 50, custom_wants_pct: 30, custom_savings_pct: 20, budget_strategy_base: 'income' },
     commitments: [], borrowings: [], transactions: o.txns ?? [], goals: [], goal_contributions: [],
     user_achievements: [], habits: [], savings: [], planned_expenses: [], events: [], masters: [],
@@ -331,7 +331,8 @@ describe('forecast: borrowed principal never becomes free money', () => {
     const after = forecastOf(afterTransfer())                       // 25,000 − 5,000 held − 10,000
     expect(after.lowestBalance).toBe(10000)
     expect(advanceEvents(afterTransfer()).map(p => p.event)).toEqual([
-      expect.objectContaining({ date: '2026-10-25', amount: 5000, type: 'expense', card_id: AXIS }),
+      // Reserved on the due date of the bill it lands on: 15 Nov statement → due 5 Dec.
+      expect.objectContaining({ date: '2026-12-05', amount: 5000, type: 'expense', card_id: AXIS }),
     ])
   })
 
@@ -347,8 +348,8 @@ describe('forecast: borrowed principal never becomes free money', () => {
     mockToday('2026-10-25')
     const cardEvents = forecastOf(afterTransfer()).projections.filter(p => p.event.card_id === AXIS)
     expect(cardEvents.map(p => [p.event.source, p.event.amount, p.event.date])).toEqual([
-      ['card-advance', 5000, '2026-10-25'],
       ['card', 10000, '2026-11-05'],
+      ['card-advance', 5000, '2026-12-05'],
     ])
   })
 
@@ -372,13 +373,32 @@ describe('forecast: borrowed principal never becomes free money', () => {
     expect(billed.lowestBalance).toBe(25000 - 5126)                // the billed 5,126.05, due 5 Dec
   })
 
-  it('an overdue statement and a fresh advance are both held today', () => {
+  it('an overdue statement is held today; a fresh advance on its next bill\'s due date', () => {
     mockToday('2026-11-10')
     const events = forecastOf(afterTransfer()).projections.filter(p => p.event.card_id === AXIS).map(p => [p.event.source, p.event.date, p.event.amount])
     expect(events).toEqual([
       ['card', '2026-11-10', 10000],
-      ['card-advance', '2026-11-10', 5000],
-    ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
+      ['card-advance', '2026-12-05', 5000],
+    ])
+  })
+
+  it('a next-bill due date past the forecast horizon is not reserved (same rule as card bills)', () => {
+    mockToday('2026-10-25')
+    // Due 5 Dec is 41 days out — outside a 30-day horizon.
+    const st = makeState({ bank: 25000, cards: [card({ current_balance: 15126.05 })], txns: afterTransfer().transactions, days: 30 })
+    expect(advanceEvents(st)).toEqual([])
+  })
+
+  it('income due before the next bill covers the advance, as it would the billed statement', () => {
+    mockToday('2026-10-25')
+    const st = makeState({
+      bank: 25000, cards: [card({ current_balance: 15126.05 })], txns: afterTransfer().transactions,
+      settings: { salary_date: 1, monthly_salary: 50000 },
+    })
+    const f = forecastOf(st)
+    expect(f.projections.map(p => [p.event.source, p.event.date])).toContainEqual(['card-advance', '2026-12-05'])
+    // Salary on 1 Nov lands before both the 5 Nov bill and the 5 Dec advance — the low point is today.
+    expect(f.lowestBalance).toBe(25000)
   })
 
   it('multiple cards each hold their own advance', () => {
