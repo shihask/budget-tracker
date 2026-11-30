@@ -180,6 +180,9 @@ export interface Settings {
   /** The reserve. Read-only from the client: it changes only through the
    *  emergency-fund RPCs (useSupabaseData) — a direct write is refused by a trigger. */
   emergency_fund: number
+  /** Months of essential spending the fund should cover: 3 | 6 | 12 (default 3).
+   *  The rupee target is derived (src/lib/emergency-fund.ts), never stored. */
+  emergency_target_months?: number
   salary_date: number | null
   track_credit_cards: boolean
   track_borrowings: boolean

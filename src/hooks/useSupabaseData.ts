@@ -114,7 +114,7 @@ const EMPTY_STATE: AppState = {
   categories: [],
   groups: [],
   credit_cards: [],
-  settings: { id: '', weekly_budget: 5000, emergency_fund: 0, salary_date: null, track_credit_cards: false, track_borrowings: true, autopilot_enabled: false, weekly_budget_scope: null, ai_requests_used: 0, ai_requests_reset_at: null, ai_tokens_used: 0, ai_usage_pct: 0, ai_usage_enforcing: false, budget_period: 'weekly', weekly_start_day: 1, monthly_start_date: 1, notifications_enabled: false, notify_daily_reminder: true, notify_budget_alert: true, notify_commitments: true, notify_weekly_summary: true, notify_evening_recap: true, track_savings: false, budget_mode: 'auto', hero_mode: 'remaining', challenge_enabled: false, challenge_difficulty: 'medium', challenge_streak: 0, challenge_pot: 0, challenge_leaves: 0, challenge_month_leaves: 0, challenge_last_date: null, challenge_excluded_txn_ids: [], challenge_total_days: 0, challenge_success_days: 0, challenge_clean_streak: 0, reflection_days_count: 0, last_reflection_date: null, monthly_salary: null, income_pattern: 'monthly', weekly_income: null, income_day: null, average_daily_income: null, working_days_per_week: null, business_monthly_drawings: null, primary_income_category_id: null, cycle_start_free_money: null, cycle_snapshot_key: null, affordability_snapshot_date: null, affordability_snapshot_daily_lifestyle: null, affordability_snapshot_bills_total: null, track_aa_sync: false },
+  settings: { id: '', weekly_budget: 5000, emergency_fund: 0, emergency_target_months: 3, salary_date: null, track_credit_cards: false, track_borrowings: true, autopilot_enabled: false, weekly_budget_scope: null, ai_requests_used: 0, ai_requests_reset_at: null, ai_tokens_used: 0, ai_usage_pct: 0, ai_usage_enforcing: false, budget_period: 'weekly', weekly_start_day: 1, monthly_start_date: 1, notifications_enabled: false, notify_daily_reminder: true, notify_budget_alert: true, notify_commitments: true, notify_weekly_summary: true, notify_evening_recap: true, track_savings: false, budget_mode: 'auto', hero_mode: 'remaining', challenge_enabled: false, challenge_difficulty: 'medium', challenge_streak: 0, challenge_pot: 0, challenge_leaves: 0, challenge_month_leaves: 0, challenge_last_date: null, challenge_excluded_txn_ids: [], challenge_total_days: 0, challenge_success_days: 0, challenge_clean_streak: 0, reflection_days_count: 0, last_reflection_date: null, monthly_salary: null, income_pattern: 'monthly', weekly_income: null, income_day: null, average_daily_income: null, working_days_per_week: null, business_monthly_drawings: null, primary_income_category_id: null, cycle_start_free_money: null, cycle_snapshot_key: null, affordability_snapshot_date: null, affordability_snapshot_daily_lifestyle: null, affordability_snapshot_bills_total: null, track_aa_sync: false },
   forecast_settings: { id: '', enabled: true, days: 30, commitment_ids: null, savings_ids: null, salary_override: null, forecast_mode: 'planned' },
   budget_strategy_settings: { id: '', budget_strategy: 'none', custom_needs_pct: 50, custom_wants_pct: 30, custom_savings_pct: 20, budget_strategy_base: 'income' },
   commitments: [],
@@ -2280,6 +2280,34 @@ export function useSupabaseData(userId: string) {
     return ((data ?? []) as EmergencyFundEntry[]).map(e => ({ ...e, delta: Number(e.delta), balance_after: Number(e.balance_after) }))
   }, [userId])
 
+  /** What the emergency-fund target averages: spend rows (+ the reimbursements
+   *  that net them) since `sinceDate`, and the user's first transaction date
+   *  (which months are fully tracked). Reaches past state.transactions' 200-row
+   *  window — see computeMonthlyEssentials. */
+  const fetchEssentialSpend = useCallback(async (sinceDate: string): Promise<{ rows: Transaction[]; firstTxnDate: string | null }> => {
+    const PAGE = 1000
+    const rows: Transaction[] = []
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('id, transaction_date, amount, transaction_type, category_id, event_id, reimbursement_for, from_account_id, to_account_id, credit_card_id, description, notes, created_at')
+        .eq('user_id', userId)
+        .gte('transaction_date', sinceDate)
+        .or('transaction_type.in.(expense,commitment),reimbursement_for.not.is.null')
+        .order('transaction_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1)
+      if (error) throw error
+      rows.push(...(((data ?? []) as Transaction[]).map(t => ({ ...t, amount: Number(t.amount) }))))
+      if (!data || data.length < PAGE) break
+    }
+    const { data: first, error: firstErr } = await supabase
+      .from('transactions').select('transaction_date').eq('user_id', userId)
+      .order('transaction_date', { ascending: true }).limit(1)
+    if (firstErr) throw firstErr
+    return { rows, firstTxnDate: (first?.[0] as { transaction_date: string } | undefined)?.transaction_date ?? null }
+  }, [userId])
+
   /** Net reserve one expense uses now (0 when none, or before the migration). */
   const fetchEmergencyUse = useCallback(async (transactionId: string): Promise<number> => {
     const { data, error } = await supabase.from('emergency_fund_entries')
@@ -2867,7 +2895,7 @@ export function useSupabaseData(userId: string) {
     addMaster, updateMaster, deleteMaster, fetchMasterSpend,
     addGoal, updateGoal, deleteGoal, addGoalSavings,
     addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout,
-    changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund,
+    changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund, fetchEssentialSpend,
     updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion,
     unlockAchievement, recordReflection,
     addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency,

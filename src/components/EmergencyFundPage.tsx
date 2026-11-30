@@ -3,7 +3,7 @@ import { useTheme } from '@/lib/theme-context'
 import { fmt, round2, selectOnFocus, localIso } from '@/lib/utils'
 import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpression'
 import { FEATURE_ICONS } from '@/lib/feature-icons'
-import { adjustPreview, entryTitle, emergencyFundErrorText, type EmergencyFundResult } from '@/lib/emergency-fund'
+import { adjustPreview, entryTitle, emergencyFundErrorText, coverageLabel, EMERGENCY_TARGET_MONTH_OPTIONS, type EmergencyFundResult, type EmergencyTarget } from '@/lib/emergency-fund'
 import { BottomSheet } from './BottomSheet'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { MoneyPlantWatermark } from './MoneyPlantWatermark'
@@ -35,13 +35,19 @@ interface Props {
   /** Opens a loaded expense's edit sheet (a 'use' row's link). */
   onOpenExpense?: (t: Transaction) => void
   onSwipeProgress?: (pct: number) => void
+  /** From useEmergencyTarget (shared with the dashboard tile); null while loading. */
+  target: EmergencyTarget | null
+  targetError?: boolean
+  onReloadTarget?: () => void
+  /** Saves settings.emergency_target_months. */
+  onTargetMonths: (months: number) => void
 }
 
 const newId = () => crypto.randomUUID()
 
 // Full-screen page, same shell as AchievementsPage (swipe-back from the left
 // edge, sticky header, scroll-locked body).
-export function EmergencyFundPage({ open, onClose, state, onChange, fetchLedger, onOpenExpense, onSwipeProgress }: Props) {
+export function EmergencyFundPage({ open, onClose, state, onChange, fetchLedger, onOpenExpense, onSwipeProgress, target, targetError, onReloadTarget, onTargetMonths }: Props) {
   const c = useTheme()
   const reserve = state.settings.emergency_fund ?? 0
   const Icon = FEATURE_ICONS.emergency_fund
@@ -234,6 +240,68 @@ export function EmergencyFundPage({ open, onClose, state, onChange, fetchLedger,
         <div style={{ font: '500 11px Plus Jakarta Sans', color: c.muted, marginTop: 12, lineHeight: 1.45 }}>
           Paid an emergency bill? Turn on “Paid from emergency fund” when you add the expense. The reserve goes down with it, so your free money isn’t hit twice.
         </div>
+      </div>
+
+      {/* Target */}
+      <div style={sectionLabel}>Target</div>
+      <div style={{ margin: '0 20px', background: c.surface, border: `1px solid ${c.faint}`, borderRadius: 20, padding: 16, boxShadow: c.cardShadow }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ font: '600 13px Plus Jakarta Sans', color: c.muted }}>Months to cover</div>
+          <div role="radiogroup" aria-label="Months to cover" style={{ display: 'flex', gap: 6 }}>
+            {EMERGENCY_TARGET_MONTH_OPTIONS.map(m => {
+              const active = (target?.targetMonths ?? state.settings.emergency_target_months ?? 3) === m
+              return (
+                <button key={m} role="radio" aria-checked={active} onClick={() => !active && onTargetMonths(m)} style={{
+                  border: 'none', borderRadius: 999, padding: '6px 12px', cursor: 'pointer',
+                  font: '700 12px Plus Jakarta Sans',
+                  background: active ? c.warn : c.surface2, color: active ? '#fff' : c.ink,
+                }}>{m} mo</button>
+              )
+            })}
+          </div>
+        </div>
+
+        {targetError && (
+          <div style={{ font: '600 12px Plus Jakarta Sans', color: c.bad, marginTop: 12 }}>
+            Couldn’t work out a target. <button onClick={onReloadTarget} style={{ background: 'none', border: 'none', color: c.accent, font: '700 12px Plus Jakarta Sans', cursor: 'pointer', padding: 0 }}>Retry</button>
+          </div>
+        )}
+        {!targetError && !target && (
+          <div style={{ font: '500 12px Plus Jakarta Sans', color: c.muted, marginTop: 12 }}>Working out your target…</div>
+        )}
+        {target && target.target === null && (
+          <div style={{ font: '500 12px Plus Jakarta Sans', color: c.muted, marginTop: 12, lineHeight: 1.45 }}>
+            Set a target once you’ve tracked a month of spending.
+          </div>
+        )}
+        {target && target.target !== null && (() => {
+          const estimated = target.essentials.source === 'commitments'
+          const reached = (target.progress ?? 0) >= 1
+          return (
+            <>
+              <div style={{ font: '800 22px Plus Jakarta Sans', color: c.ink, letterSpacing: '-0.02em', marginTop: 12 }}>
+                {estimated ? 'Estimated target ' : 'Target '}{fmt(target.target)}
+              </div>
+              <div style={{ font: '500 12px Plus Jakarta Sans', color: c.muted, marginTop: 4, lineHeight: 1.45 }}>
+                {estimated
+                  ? `Estimated from your active monthly commitments: ${fmt(target.essentials.monthly)}/month.`
+                  : `Essentials from your spending: ${fmt(target.essentials.monthly)}/month (average of the last ${target.essentials.months === 1 ? 'month' : `${target.essentials.months} months`}).`}
+              </div>
+              <div style={{ height: 8, borderRadius: 99, background: c.faint, overflow: 'hidden', marginTop: 12 }}>
+                <div style={{ height: '100%', borderRadius: 99, width: `${Math.round((target.progress ?? 0) * 100)}%`, background: reached ? c.good : c.warn }} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, font: '600 12px Plus Jakarta Sans', color: c.sub }}>
+                <span>{coverageLabel(target)}</span>
+                <span>{reached ? 'Target reached' : `${fmt(reserve)} of ${fmt(target.target)}`}</span>
+              </div>
+              {estimated && (
+                <div style={{ font: '500 11px Plus Jakarta Sans', color: c.muted, marginTop: 8 }}>
+                  Track a full month of spending for a target based on what you actually spend.
+                </div>
+              )}
+            </>
+          )
+        })()}
       </div>
 
       {/* History */}

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { EMERGENCY_TARGET_MONTH_OPTIONS } from '@/lib/emergency-fund'
 import { useTheme } from '@/lib/theme-context'
 import { usageTone } from '@/lib/aiUsage'
 import { ACCENT_OPTIONS } from '@/lib/tokens'
@@ -25,6 +26,9 @@ interface SettingsPageProps {
   trackCreditCards: boolean
   trackBorrowings: boolean
   trackSavings: boolean
+  /** settings.emergency_target_months — 3 | 6 | 12. */
+  emergencyTargetMonths: number
+  onEmergencyTargetMonths: (months: number) => void
   trackProjects: boolean
   trackAaSync: boolean
   budgetStrategyEnabled: boolean
@@ -71,7 +75,7 @@ interface SettingsPageProps {
   tourHighlight?: boolean
 }
 
-export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, monthlySalary, weeklyIncome, incomeDay, averageDailyIncome, workingDaysPerWeek, businessMonthlyDrawings, historicalDailyIncome, trackCreditCards, trackBorrowings, trackSavings, trackProjects, trackAaSync, budgetStrategyEnabled, challengeEnabled, autopilotEnabled, aiUsagePct, aiUsageEnforcing, aiRequestsResetAt, notificationsEnabled, notifyDailyReminder, notifyBudgetAlert, notifyCommitments, notifyWeeklySummary, notifyEveningRecap, onAccent, onDark, onLayout, onIncomePattern, onSalaryDate, onMonthlySalary, onIncomeSettings, onTrackCreditCards, onTrackBorrowings, onTrackSavings, onTrackProjects, onTrackAaSync, onOpenAaSync, onBudgetStrategy, onChallengeEnabled, onAutopilot, onNotificationsEnabled, onNotifyDailyReminder, onNotifyBudgetAlert, onNotifyCommitments, onNotifyWeeklySummary, onNotifyEveningRecap, onDashboardLayout, onExportData, onClose, onSwipeProgress, tourHighlight, guest = false, onSaveGuest }: SettingsPageProps) {
+export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, monthlySalary, weeklyIncome, incomeDay, averageDailyIncome, workingDaysPerWeek, businessMonthlyDrawings, historicalDailyIncome, trackCreditCards, trackBorrowings, trackSavings, emergencyTargetMonths, onEmergencyTargetMonths, trackProjects, trackAaSync, budgetStrategyEnabled, challengeEnabled, autopilotEnabled, aiUsagePct, aiUsageEnforcing, aiRequestsResetAt, notificationsEnabled, notifyDailyReminder, notifyBudgetAlert, notifyCommitments, notifyWeeklySummary, notifyEveningRecap, onAccent, onDark, onLayout, onIncomePattern, onSalaryDate, onMonthlySalary, onIncomeSettings, onTrackCreditCards, onTrackBorrowings, onTrackSavings, onTrackProjects, onTrackAaSync, onOpenAaSync, onBudgetStrategy, onChallengeEnabled, onAutopilot, onNotificationsEnabled, onNotifyDailyReminder, onNotifyBudgetAlert, onNotifyCommitments, onNotifyWeeklySummary, onNotifyEveningRecap, onDashboardLayout, onExportData, onClose, onSwipeProgress, tourHighlight, guest = false, onSaveGuest }: SettingsPageProps) {
   const c = useTheme()
   const [salaryInput, setSalaryInput] = useState(String(salaryDate || ''))
   const [salaryAmountInput, setSalaryAmountInput] = useState(monthlySalary != null ? String(monthlySalary) : '')
@@ -696,6 +700,25 @@ export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, 
         >
           <span style={{ position: 'absolute', top: 3, width: 20, height: 20, borderRadius: 999, background: '#fff', transition: 'left 0.2s', left: trackSavings ? 21 : 3, boxShadow: '0 1px 4px rgba(0,0,0,0.2)' }} />
         </button>
+      </div>
+
+      <div style={rowStyle}>
+        <div>
+          <div style={labelStyle}>Emergency fund target</div>
+          <div style={{ font: '600 11px Plus Jakarta Sans', color: c.muted, marginTop: 2 }}>Months of essential spending to keep aside</div>
+        </div>
+        <div role="radiogroup" aria-label="Emergency fund target" style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          {EMERGENCY_TARGET_MONTH_OPTIONS.map(m => {
+            const active = emergencyTargetMonths === m
+            return (
+              <button key={m} role="radio" aria-checked={active} onClick={() => !active && onEmergencyTargetMonths(m)} style={{
+                border: 'none', borderRadius: 999, padding: '6px 10px', cursor: 'pointer',
+                font: '700 12px Plus Jakarta Sans',
+                background: active ? c.accent : c.surface2, color: active ? '#fff' : c.ink,
+              }}>{m} mo</button>
+            )
+          })}
+        </div>
       </div>
 
       <div style={rowStyle}>

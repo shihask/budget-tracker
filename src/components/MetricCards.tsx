@@ -106,7 +106,7 @@ function LeafHint({ text, color, metricKey }: { text: string; color: string; met
   )
 }
 
-function buildMetrics(d: DerivedMetrics, incomePattern?: IncomePattern): Metric[] {
+function buildMetrics(d: DerivedMetrics, incomePattern?: IncomePattern, emergencyHint?: string | null): Metric[] {
   const metrics: Metric[] = [
     { key: 'actual',  label: 'Actual Balance',      value: d.actualBalance,       hint: 'All active accounts',       tone: 'ink',    icon: 'wallet' },
     { key: 'avail',   label: 'Spendable Balance',   value: d.availableBalance,    hint: 'Emergency fund protected',  tone: 'accent', icon: 'shield' },
@@ -119,7 +119,7 @@ function buildMetrics(d: DerivedMetrics, incomePattern?: IncomePattern): Metric[
     metrics.push({ key: 'safe', label: 'Safe For', value: days, hint, tone, icon: 'shield', suffix: ' days' })
   }
   metrics.push(
-    { key: 'emerg',   label: 'Emergency Fund',      value: d.emergencyFund,       hint: 'Reserved',                  tone: 'warn',   icon: 'lock'   },
+    { key: 'emerg',   label: 'Emergency Fund',      value: d.emergencyFund,       hint: emergencyHint ?? 'Reserved',                  tone: 'warn',   icon: 'lock'   },
     { key: 'commit',  label: 'Bills & Obligations', value: d.remainingCommitments, hint: 'Outstanding obligations',  tone: 'bad',    icon: 'doc'    },
   )
   return metrics
@@ -131,6 +131,8 @@ interface MetricCardsProps {
   incomePattern?: IncomePattern
   onEditBudget?: () => void
   onEditEmergencyFund?: () => void
+  /** "Covers 0.2 of 3 months" (useEmergencyTarget); null → "Reserved". */
+  emergencyHint?: string | null
   commitmentItems?: CommitmentItem[]
   accountItems?: AccountItem[]
   obligationBreakdown?: RemainingObligations
@@ -138,9 +140,9 @@ interface MetricCardsProps {
   onInfoClose?: () => void
 }
 
-export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmergencyFund, commitmentItems, accountItems, obligationBreakdown, infoOpen = false, onInfoClose }: MetricCardsProps) {
+export function MetricCards({ d, layout, incomePattern, onEditBudget, onEditEmergencyFund, emergencyHint, commitmentItems, accountItems, obligationBreakdown, infoOpen = false, onInfoClose }: MetricCardsProps) {
   const c = useTheme()
-  const metrics = buildMetrics(d, incomePattern)
+  const metrics = buildMetrics(d, incomePattern, emergencyHint)
   const [activePopup, setActivePopup] = useState<string | null>(null)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
 

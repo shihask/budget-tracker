@@ -33,6 +33,8 @@ import { BorrowingPage } from '@/components/BorrowingPage'
 import { SavingsSection } from '@/components/SavingsSection'
 import { SavingsPage } from '@/components/SavingsPage'
 import { EmergencyFundPage } from '@/components/EmergencyFundPage'
+import { useEmergencyTarget } from '@/hooks/useEmergencyTarget'
+import { coverageLabel } from '@/lib/emergency-fund'
 import { CustomGroupSection, RecentTxns } from '@/components/Sections'
 import { FAB, QuickAddSheet } from '@/components/QuickAdd'
 import { SettingsPage } from '@/components/SettingsPage'
@@ -414,7 +416,9 @@ function AppContent({ session }: { session: Session }) {
     return () => { cancelled = true }
   }, [session.user.id])
 
-  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency, changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse } = useSupabaseData(session.user.id)
+  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency, changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, fetchEssentialSpend } = useSupabaseData(session.user.id)
+  // Emergency fund target + coverage: one source for the tile and the page.
+  const emergencyTarget = useEmergencyTarget(state, fetchEssentialSpend, !loading)
 
   // Stages pending sync_events for review — every transaction event lands
   // in needs_review (DedupReviewSheet decides insert/merge/ignore from
@@ -1105,7 +1109,7 @@ function AppContent({ session }: { session: Session }) {
                     case 'metrics':
                       el = <div>
                         <SectionTitle action="Customize" onAction={() => setLayoutOpen(true)} onInfo={() => setMetricsInfoOpen(true)}>Your money</SectionTitle>
-                        <MetricCards d={d} layout={layout} incomePattern={getIncomePattern(state.settings)} onEditBudget={() => setBudgetEditOpen(true)} onEditEmergencyFund={() => setEmergencyFundOpen(true)} commitmentItems={state.commitments.filter(c => c.is_active !== false && c.remaining > 0).map(c => ({ name: c.name, remaining: c.remaining }))} accountItems={state.accounts.filter(a => a.is_active).map(a => ({ name: a.name, balance: a.current_balance }))} obligationBreakdown={d.obligationBreakdown} infoOpen={metricsInfoOpen} onInfoClose={() => setMetricsInfoOpen(false)} />
+                        <MetricCards d={d} layout={layout} incomePattern={getIncomePattern(state.settings)} onEditBudget={() => setBudgetEditOpen(true)} onEditEmergencyFund={() => setEmergencyFundOpen(true)} emergencyHint={emergencyTarget.target ? coverageLabel(emergencyTarget.target) : null} commitmentItems={state.commitments.filter(c => c.is_active !== false && c.remaining > 0).map(c => ({ name: c.name, remaining: c.remaining }))} accountItems={state.accounts.filter(a => a.is_active).map(a => ({ name: a.name, balance: a.current_balance }))} obligationBreakdown={d.obligationBreakdown} infoOpen={metricsInfoOpen} onInfoClose={() => setMetricsInfoOpen(false)} />
                       </div>
                       break
                     case 'analytics':
@@ -1687,8 +1691,10 @@ function AppContent({ session }: { session: Session }) {
             trackCreditCards={state.settings.track_credit_cards ?? false}
             trackBorrowings={state.settings.track_borrowings ?? true}
             trackSavings={state.settings.track_savings ?? false}
+            emergencyTargetMonths={state.settings.emergency_target_months ?? 3}
+            onEmergencyTargetMonths={v => updateSettings({ emergency_target_months: v })}
             trackProjects={state.settings.track_projects ?? false}
-           
+
             trackAaSync={state.settings.track_aa_sync ?? false}
             budgetStrategyEnabled={state.budget_strategy_settings.budget_strategy !== 'none'}
             challengeEnabled={state.settings.challenge_enabled ?? false}
@@ -1825,6 +1831,10 @@ function AppContent({ session }: { session: Session }) {
             fetchLedger={fetchEmergencyLedger}
             onOpenExpense={t => { setEmergencyFundOpen(false); setDashEditTx(t); setTxnsOpen(true) }}
             onSwipeProgress={setSwipePct}
+            target={emergencyTarget.target}
+            targetError={emergencyTarget.error}
+            onReloadTarget={emergencyTarget.reload}
+            onTargetMonths={m => updateSettings({ emergency_target_months: m })}
           />
         )}
         {achievementsOpen && <AchievementsPage open={achievementsOpen} onClose={() => setAchievementsOpen(false)} state={state} onSwipeProgress={setSwipePct} />}
