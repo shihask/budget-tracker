@@ -886,12 +886,6 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   // split turns sharing off visibly (shareBlocked note) and never saves a share.
   const shareBlockReason = household ? shareBlock({ txType, reimbursing: isReimbursing, split: !!splitLegs, offline }) : null
   const shareActive = !!household && shareOn && shareBlockReason === null
-  // Same rules as mp_emergency_fund_set_use (emergencyUseBlock): a bank / cash /
-  // wallet expense only. Online only (the RPC can't be queued); not with a split
-  // or a household share (their own atomic saves); only when there is a reserve.
-  const emergencyReserve = state.settings.emergency_fund ?? 0
-  const fromIsCard = (state.credit_cards ?? []).some(cc => cc.id === fromAccountId)
-  const efAvailable = isExpense && !!onEmergencyUse && !offline && !splitLegs && !shareActive && !fromIsCard && emergencyReserve > 0
   const shareKind: 'expense' | 'income' = txType === 'income' ? 'income' : 'expense'
   const pickedShareCategory = household?.categories.find(cat => cat.id === shareCategoryId && cat.kind === shareKind && !cat.is_archived)
   const shareCategoryEffective = household
@@ -901,6 +895,13 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     ? state.transactions.find(t => t.id === reimbursementFor) ?? null
     : null
   const fromAccountId = watch('from_account_id')
+  // Same rules as mp_emergency_fund_set_use (emergencyUseBlock): a bank / cash /
+  // wallet expense only. Online only (the RPC can't be queued); not with a split
+  // or a household share (their own atomic saves); only when there is a reserve.
+  // Must stay BELOW fromAccountId — reading it earlier is a TDZ crash at render.
+  const emergencyReserve = state.settings.emergency_fund ?? 0
+  const fromIsCard = (state.credit_cards ?? []).some(cc => cc.id === fromAccountId)
+  const efAvailable = isExpense && !!onEmergencyUse && !offline && !splitLegs && !shareActive && !fromIsCard && emergencyReserve > 0
   const typeColor = isTransfer ? c.accent : isExpense ? c.bad : c.good
   const transferValid = isTransfer && accs.length >= 2 && amountVal > 0 && !!fromAccountId && !!transferToAccountId && transferToAccountId !== fromAccountId
   // A reimbursement needs a linked expense instead of a category, and can never
