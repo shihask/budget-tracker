@@ -35,6 +35,7 @@ import { SavingsPage } from '@/components/SavingsPage'
 import { EmergencyFundPage } from '@/components/EmergencyFundPage'
 import { useEmergencyTarget } from '@/hooks/useEmergencyTarget'
 import { emergencyBacking, emergencyTileHint } from '@/lib/emergency-fund'
+import { createDeferredAlerts } from '@/lib/deferred-alerts'
 import { CustomGroupSection, RecentTxns } from '@/components/Sections'
 import { FAB, QuickAddSheet } from '@/components/QuickAdd'
 import { SettingsPage } from '@/components/SettingsPage'
@@ -860,7 +861,25 @@ function AppContent({ session }: { session: Session }) {
     supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()), transaction_ids: ids } }).catch(() => {})
   }
 
-  const handleSave = async (form: Parameters<typeof addTransaction>[0], share?: Parameters<typeof addTransaction>[1]) => {
+  // Saves that Quick Add will mark "Paid from emergency fund" right after: their
+  // budget-alert check waits for the fund step (see createDeferredAlerts).
+  const deferredAlertsRef = useRef(createDeferredAlerts<{ prevPct: number; tx: Transaction }>())
+  const releaseDeferredAlert = (txId?: string) => {
+    for (const a of deferredAlertsRef.current.take(txId)) checkBudgetAlert(a.prevPct, [a.tx])
+  }
+  const handleQuickAddEmergencyUse = async (input: Parameters<typeof setEmergencyUse>[0]) => {
+    const result = await setEmergencyUse(input)
+    // Applied: emergency_use is on the row now. A failure keeps the check
+    // waiting — Retry may still succeed; closing the sheet releases it.
+    releaseDeferredAlert(input.transactionId)
+    return result
+  }
+
+  const handleSave = async (
+    form: Parameters<typeof addTransaction>[0],
+    share?: Parameters<typeof addTransaction>[1],
+    opts?: { emergencyFollowUp?: boolean },
+  ) => {
     const prevPct = d.weeklyPct
     const newTx = await addTransaction(form, share)
     setFlash(form.description)
@@ -895,7 +914,8 @@ function AppContent({ session }: { session: Session }) {
       setPostIncomeAmount(form.amount)
     }
 
-    checkBudgetAlert(prevPct, [newTx])
+    if (opts?.emergencyFollowUp && newTx && !newTx.pending_sync) deferredAlertsRef.current.hold(newTx.id, { prevPct, tx: newTx })
+    else checkBudgetAlert(prevPct, [newTx])
 
     return newTx
   }
@@ -1285,7 +1305,7 @@ function AppContent({ session }: { session: Session }) {
 
           {/* Quick Add Sheet */}
           <div style={{ position: 'fixed', inset: 0, maxWidth: W, margin: '0 auto', pointerEvents: sheetOpen ? 'auto' : 'none', zIndex: 150 }}>
-            <QuickAddSheet household={householdBell.share} offline={!online} onEmergencyUse={setEmergencyUse} onAddMaster={addMaster} open={sheetOpen} onClose={() => { setSheetOpen(false); setSheetDefaultType(undefined); setSheetDefaultCategoryId(undefined); setSheetDefaultAccountId(undefined); setSheetReimbursement(undefined) }} onSave={handleSave} onSaveSplit={handleSaveSplit} state={state} onAddCategory={addCategory} autopilotEnabled={state.settings.autopilot_enabled ?? false} trackBorrowings={state.settings.track_borrowings ?? true} onUpdateSettings={updateSettings} onBusyChange={setAiProcessing} defaultTxType={sheetDefaultType} defaultCategoryId={sheetDefaultCategoryId} defaultAccountId={sheetDefaultAccountId} defaultReimbursement={sheetReimbursement} onUploadReceipt={guest ? undefined : uploadReceipt} onReceiptFailed={(tx, receipt, err) => setReceiptRetry({ transaction: tx, receipt, message: receiptFailureMessage(err) })} showSmartInputTip={!smartInputTipSeen} onDismissSmartInputTip={dismissSmartInputTip} showReimbursementTip={!reimbursementTipSeen} onDismissReimbursementTip={dismissReimbursementTip} />
+            <QuickAddSheet household={householdBell.share} offline={!online} onEmergencyUse={handleQuickAddEmergencyUse} onAddMaster={addMaster} open={sheetOpen} onClose={() => { releaseDeferredAlert(); setSheetOpen(false); setSheetDefaultType(undefined); setSheetDefaultCategoryId(undefined); setSheetDefaultAccountId(undefined); setSheetReimbursement(undefined) }} onSave={handleSave} onSaveSplit={handleSaveSplit} state={state} onAddCategory={addCategory} autopilotEnabled={state.settings.autopilot_enabled ?? false} trackBorrowings={state.settings.track_borrowings ?? true} onUpdateSettings={updateSettings} onBusyChange={setAiProcessing} defaultTxType={sheetDefaultType} defaultCategoryId={sheetDefaultCategoryId} defaultAccountId={sheetDefaultAccountId} defaultReimbursement={sheetReimbursement} onUploadReceipt={guest ? undefined : uploadReceipt} onReceiptFailed={(tx, receipt, err) => setReceiptRetry({ transaction: tx, receipt, message: receiptFailureMessage(err) })} showSmartInputTip={!smartInputTipSeen} onDismissSmartInputTip={dismissSmartInputTip} showReimbursementTip={!reimbursementTipSeen} onDismissReimbursementTip={dismissReimbursementTip} />
           </div>
 
           <CreateMenuSheet

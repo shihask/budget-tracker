@@ -117,6 +117,9 @@ interface QuickAddSheetProps {
     data: Omit<Transaction, 'id' | 'created_at' | 'to_account_id' | 'notes'> & { to_account_id?: string | null },
     /** Set only when "Share with Household" is on (see HouseholdShareContext). */
     share?: { id: string; householdCategoryId: string },
+    /** emergencyFollowUp: "Paid from emergency fund" will be applied right after
+     *  this save (onEmergencyUse), so the budget-alert check waits for it. */
+    opts?: { emergencyFollowUp?: boolean },
   ) => Promise<Transaction | undefined>
   /** Saves one expense funded by several accounts. Absent = split mode unavailable. */
   onSaveSplit?: (
@@ -776,7 +779,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
         return
       }
       const useFund = efAvailable && efOn
-      const saved = onSave(payload)
+      const saved = onSave(payload, undefined, { emergencyFollowUp: useFund })
       pending = saved
       const withReceipt = (tx: Transaction | undefined) => {
         if (receiptToUpload && tx) {

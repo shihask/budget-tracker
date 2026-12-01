@@ -88,6 +88,10 @@ What the ledger adds is **who writes** the reserve and a history of every change
   7 / days in the month period), `push-financial-coach` (`budgetPace` over the real period; none for
   daily budgets). The batch four load rows with `_shared/budget-inputs.ts` (paged past 1,000).
   Their spending reports (today's spend, category spikes) keep full amounts, like the app.
+- **Budget alert after Quick Add with the fund on:** `onSave(…, { emergencyFollowUp: true })` makes App
+  hold the alert check (`createDeferredAlerts`, `src/lib/deferred-alerts.ts`) until `onEmergencyUse`
+  succeeds, or Quick Add closes without it (then the full amount counts). Checking first would read
+  `emergency_use = 0` and could alert on spend the fund covered.
 - Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
   `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.
 
