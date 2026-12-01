@@ -1,9 +1,10 @@
-// Called from the frontend when a transaction pushes weekly spend past 90%.
-// Verifies the user's JWT, does an authoritative spend check, then sends.
+// Called from the frontend after an expense is saved. Verifies the user's JWT,
+// then decides here — over every row of the period, not the app's 200-row
+// window — whether that save pushed budget spend across 90%.
 // The check counts exactly what the app's budget card counts (scope, ring-fenced
 // life events, reimbursements, emergency use) — see ../_shared/budget-spend.ts.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { budgetSpent, periodStart, type SpendRow } from '../_shared/budget-spend.ts'
+import { budgetAlertDecision, periodStart, type SpendRow } from '../_shared/budget-spend.ts'
 // @ts-ignore
 import webpush from 'npm:web-push'
 
@@ -85,18 +86,25 @@ Deno.serve(async (req) => {
       for (const l of (legs ?? []) as SpendRow[]) if (!have.has(l.id)) { rows.push(l); have.add(l.id) }
     }
 
-    const spent = budgetSpent({
+    // The ids just saved: alert only if spend WITHOUT them was under the line,
+    // so a save that didn't cross it (already over, or out of scope) is silent.
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    const savedIds = new Set<string>(Array.isArray(body?.transaction_ids)
+      ? body.transaction_ids.filter((x: unknown) => typeof x === 'string' && UUID.test(x)).slice(0, 50)
+      : [])
+    const budget = settings.weekly_budget ?? 5000
+    const decision = budgetAlertDecision({
       rows,
       categoryGroups: new Map((catsRes.data ?? []).map((c: any) => [c.id, c.group_name ?? ''])),
       ringFencedEventIds: new Set((eventsRes.data ?? []).map((e: any) => e.id)),
       settings,
       today,
+      budget,
+      savedIds,
     })
-    const budget = settings.weekly_budget ?? 5000
-    const pct = budget > 0 ? (spent / budget) * 100 : 0
-
-    if (pct < 90) {
-      return new Response(JSON.stringify({ skipped: true, pct }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    const { pct, spent } = decision
+    if (!decision.send) {
+      return new Response(JSON.stringify({ skipped: true, pct, beforePct: decision.beforePct }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     // Get subscription and send

@@ -80,7 +80,9 @@ What the ledger adds is **who writes** the reserve and a history of every change
   `supabase/functions/_shared/budget-spend.ts`, a full port of the budget card's count (scope,
   ring-fenced events, reimbursements incl. split spread, emergency use, period start), held equal to
   `derive().weeklySpent` by `src/lib/__tests__/budget-alert-parity.test.ts`. **Change the app's budget
-  rules → change budget-spend.ts.** Users: `push-budget-alert` (local date sent by the app),
+  rules → change budget-spend.ts.** Users: `push-budget-alert` (local date and the saved ids sent by the app after every expense
+  save; `budgetAlertDecision` sends only when spend without those ids was under 90% and with them is at
+  or over — the app skips the call only when its own loaded rows already show 90%+),
   `push-evening-recap` (budget remaining), `push-morning-alerts` (budget status), `push-weekly-summary`
   (the week that ended yesterday, by `weekly_start_day`, vs `weekShareOfBudget`: daily × 7, monthly ×
   7 / days in the month period), `push-financial-coach` (`budgetPace` over the real period; none for

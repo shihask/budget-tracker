@@ -845,6 +845,21 @@ function AppContent({ session }: { session: Session }) {
     setRetryingReceipt(false)
   }
 
+  // Budget alert after a save. The server decides whether the save crossed 90%:
+  // it counts every row of the period, while state.transactions is only the
+  // latest 200 and can miss older rows of a long (e.g. monthly) period. It
+  // compares spend with and without the saved ids. The one call skipped is when
+  // the loaded rows already show 90%+ before the save: a short window only ever
+  // undercounts, so the real figure was over 90% too and nothing can be crossed.
+  const checkBudgetAlert = (prevPct: number, saved: (Transaction | null | undefined)[]) => {
+    if (!state.settings.notifications_enabled || state.settings.notify_budget_alert === false) return
+    if (prevPct >= 90) return
+    // Only expenses count toward the budget; a queued (offline) row isn't on the server yet.
+    const ids = saved.filter((t): t is Transaction => !!t && !t.pending_sync && t.transaction_type === 'expense').map(t => t.id)
+    if (ids.length === 0) return
+    supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()), transaction_ids: ids } }).catch(() => {})
+  }
+
   const handleSave = async (form: Parameters<typeof addTransaction>[0], share?: Parameters<typeof addTransaction>[1]) => {
     const prevPct = d.weeklyPct
     const newTx = await addTransaction(form, share)
@@ -880,19 +895,7 @@ function AppContent({ session }: { session: Session }) {
       setPostIncomeAmount(form.amount)
     }
 
-    // Budget alert: fire when crossing the 90% threshold
-    const isTrackedExpense = form.transaction_type === 'expense' || form.transaction_type === 'commitment'
-    if (
-      isTrackedExpense &&
-      state.settings.notifications_enabled &&
-      state.settings.notify_budget_alert !== false
-    ) {
-      const newSpent = d.weeklySpent + form.amount
-      const newPct = d.weeklyBudget > 0 ? (newSpent / d.weeklyBudget) * 100 : 0
-      if (prevPct < 90 && newPct >= 90) {
-        supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()) } }).catch(() => {})
-      }
-    }
+    checkBudgetAlert(prevPct, [newTx])
 
     return newTx
   }
@@ -909,13 +912,7 @@ function AppContent({ session }: { session: Session }) {
     // No challenge-exclusion prompt here: it targets a single transaction id, and
     // excluding one leg would quietly exclude only part of the expense.
 
-    if (state.settings.notifications_enabled && state.settings.notify_budget_alert !== false) {
-      const newSpent = d.weeklySpent + form.amount
-      const newPct = d.weeklyBudget > 0 ? (newSpent / d.weeklyBudget) * 100 : 0
-      if (prevPct < 90 && newPct >= 90) {
-        supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()) } }).catch(() => {})
-      }
-    }
+    checkBudgetAlert(prevPct, rows)
 
     return rows
   }

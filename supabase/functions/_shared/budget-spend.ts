@@ -196,3 +196,34 @@ export function budgetPace(spent: number, budget: number, today: string, s: Budg
     projected: (spent / elapsed) * length,
   }
 }
+
+// ── push-budget-alert's decision ────────────────────────────────────────────
+
+/** % of the budget at which the alert fires. Mirrors the app's 90% line. */
+export const BUDGET_ALERT_PCT = 90
+
+export interface BudgetAlertDecision {
+  send: boolean
+  /** Budget spend this period, with the saved rows. */
+  spent: number
+  pct: number
+  /** Spend % without the just-saved rows; null when none were named. */
+  beforePct: number | null
+}
+
+/** Send only when this save crossed the line: with the saved rows the period is
+ *  at BUDGET_ALERT_PCT or more, and without them it was under. With no saved ids
+ *  (older app versions, which decided the crossing themselves) it's "at or over". */
+export function budgetAlertDecision(input: Omit<Parameters<typeof budgetSpent>[0], 'from' | 'to'> & {
+  budget: number
+  savedIds: Set<string>
+}): BudgetAlertDecision {
+  const { budget, savedIds, ...rest } = input
+  const pctOf = (spent: number) => (budget > 0 ? (spent / budget) * 100 : 0)
+  const spent = budgetSpent(rest)
+  const pct = pctOf(spent)
+  if (pct < BUDGET_ALERT_PCT) return { send: false, spent, pct, beforePct: null }
+  if (savedIds.size === 0) return { send: true, spent, pct, beforePct: null }
+  const beforePct = pctOf(budgetSpent({ ...rest, rows: rest.rows.filter(r => !savedIds.has(r.id)) }))
+  return { send: beforePct < BUDGET_ALERT_PCT, spent, pct, beforePct }
+}
