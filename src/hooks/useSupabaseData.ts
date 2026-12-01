@@ -2309,6 +2309,16 @@ export function useSupabaseData(userId: string) {
   }, [userId])
 
   /** Net reserve one expense uses now (0 when none, or before the migration). */
+  /** 'use' rows since `sinceDate` whose expense still exists — what
+   *  recentEmergencyUse nets for the rebuild nudge. One small query. */
+  const fetchRecentEmergencyUse = useCallback(async (sinceDate: string): Promise<Pick<EmergencyFundEntry, 'transaction_id' | 'delta' | 'entry_date'>[]> => {
+    const { data, error } = await supabase.from('emergency_fund_entries')
+      .select('transaction_id, delta, entry_date').eq('user_id', userId).eq('kind', 'use')
+      .not('transaction_id', 'is', null).gte('entry_date', sinceDate)
+    if (error) throw error
+    return ((data ?? []) as { transaction_id: string; delta: number; entry_date: string }[]).map(e => ({ ...e, delta: Number(e.delta) }))
+  }, [userId])
+
   const fetchEmergencyUse = useCallback(async (transactionId: string): Promise<number> => {
     const { data, error } = await supabase.from('emergency_fund_entries')
       .select('transaction_id, delta').eq('user_id', userId).eq('transaction_id', transactionId)
@@ -2895,7 +2905,7 @@ export function useSupabaseData(userId: string) {
     addMaster, updateMaster, deleteMaster, fetchMasterSpend,
     addGoal, updateGoal, deleteGoal, addGoalSavings,
     addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout,
-    changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund, fetchEssentialSpend,
+    changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund, fetchEssentialSpend, fetchRecentEmergencyUse,
     updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion,
     unlockAchievement, recordReflection,
     addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency,

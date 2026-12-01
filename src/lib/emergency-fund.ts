@@ -209,3 +209,90 @@ export function coverageLabel(t: EmergencyTarget): string | null {
   if (t.coverageMonths === null) return null
   return `Covers ${t.coverageMonths} of ${t.targetMonths} months`
 }
+
+// ── Backing check + rebuild nudge ─────────────────────────────────────────
+
+export interface EmergencyBacking {
+  reserve: number
+  /** How much of the reserve the actual balance covers (0 … reserve). */
+  backed: number
+  /** reserve − backed; > 0 by construction. */
+  shortfall: number
+}
+
+/** The reserve is an earmark carved out of the actual balance. When the balance
+ *  falls below it, part of the reserve exists only on paper. Null when it's fully
+ *  backed (or there's no reserve). */
+export function emergencyBacking(actualBalance: number, reserve: number): EmergencyBacking | null {
+  if (!(reserve > 0)) return null
+  const backed = fromPaise(Math.min(toPaise(reserve), Math.max(0, toPaise(actualBalance))))
+  const shortfall = fromPaise(toPaise(reserve) - toPaise(backed))
+  return shortfall > 0 ? { reserve, backed, shortfall } : null
+}
+
+export interface EmergencyRebuild {
+  /** target − reserve. */
+  gap: number
+  /** Whole rupees a month, rounded up, to close the gap in `months`. */
+  monthly: number
+  /** = the target's months setting: a 3-month fund rebuilds over 3 months, a 12-month one over 12. */
+  months: number
+}
+
+/** Suggested monthly set-aside to reach the target. Null without a target or once reached. */
+export function emergencyRebuild(t: EmergencyTarget | null, reserve: number): EmergencyRebuild | null {
+  if (!t || t.target === null) return null
+  const gap = fromPaise(toPaise(t.target) - toPaise(Math.max(0, reserve)))
+  if (!(gap > 0)) return null
+  const months = t.targetMonths
+  return { gap, monthly: Math.ceil(gap / months), months }
+}
+
+/** How far back a use of the fund makes the rebuild a Savings Suggestion. */
+export const REBUILD_NUDGE_DAYS = 60
+
+export interface RecentEmergencyUse {
+  /** Net amount the fund still covers for expenses used in the window. */
+  total: number
+  /** Latest such use. */
+  lastDate: string
+}
+
+/** Uses in the last REBUILD_NUDGE_DAYS whose expense still holds a net use —
+ *  an untoggled, cut-to-zero or deleted expense (its transaction_id is nulled)
+ *  doesn't count. `rows` are 'use' entries with a transaction_id, dated on or
+ *  after the window start (see fetchRecentEmergencyUse). */
+export function recentEmergencyUse(
+  rows: Pick<EmergencyFundEntry, 'transaction_id' | 'delta' | 'entry_date'>[],
+  today: Date,
+): RecentEmergencyUse | null {
+  const since = recentUseSince(today)
+  const net = new Map<string, { paise: number; last: string }>()
+  for (const r of rows) {
+    if (!r.transaction_id || r.entry_date < since) continue
+    const cur = net.get(r.transaction_id) ?? { paise: 0, last: '' }
+    cur.paise -= toPaise(r.delta)
+    if (r.delta < 0 && r.entry_date > cur.last) cur.last = r.entry_date
+    net.set(r.transaction_id, cur)
+  }
+  let paise = 0
+  let lastDate = ''
+  for (const v of net.values()) {
+    if (v.paise <= 0 || !v.last) continue
+    paise += v.paise
+    if (v.last > lastDate) lastDate = v.last
+  }
+  return paise > 0 ? { total: fromPaise(paise), lastDate } : null
+}
+
+/** First day of the REBUILD_NUDGE_DAYS window, as YYYY-MM-DD. */
+export function recentUseSince(today: Date): string {
+  return ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - REBUILD_NUDGE_DAYS))
+}
+
+/** The dashboard tile's hint: a backing shortfall outranks coverage (a covered
+ *  month that isn't in your accounts covers nothing). Null → the tile's default. */
+export function emergencyTileHint(t: EmergencyTarget | null, backing: EmergencyBacking | null, fmtMoney: (n: number) => string): string | null {
+  if (backing) return `Only ${fmtMoney(backing.backed)} backed`
+  return t ? coverageLabel(t) : null
+}

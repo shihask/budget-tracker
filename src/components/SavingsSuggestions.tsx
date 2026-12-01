@@ -5,11 +5,15 @@ import { fmt } from '@/lib/utils'
 import { BottomSheet } from './BottomSheet'
 import type { AppState, DerivedMetrics } from '@/types'
 import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { emergencyBacking, emergencyRebuild, REBUILD_NUDGE_DAYS, type EmergencyTarget, type RecentEmergencyUse } from '@/lib/emergency-fund'
 
 interface Props {
   state: AppState
   d: DerivedMetrics
   autopilotEnabled: boolean
+  /** useEmergencyTarget — the rebuild nudge needs the target and a recent use. */
+  emergencyTarget?: EmergencyTarget | null
+  emergencyRecentUse?: RecentEmergencyUse | null
 }
 
 interface Suggestion {
@@ -44,7 +48,9 @@ export function detectRecurringExpenses(state: AppState): RecurringExpense[] {
     .map(([description, v]) => ({ description, monthlyAmount: Math.round(v.total / 3), count: v.count }))
 }
 
-function analyzeSavings(state: AppState, d: DerivedMetrics): Suggestion[] {
+type EmergencyInputs = { target: EmergencyTarget | null; recentUse: RecentEmergencyUse | null }
+
+function analyzeSavings(state: AppState, d: DerivedMetrics, emergency: EmergencyInputs): Suggestion[] {
   const suggestions: Suggestion[] = []
   const now = new Date()
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -115,12 +121,22 @@ function analyzeSavings(state: AppState, d: DerivedMetrics): Suggestion[] {
     })
   }
 
-  // 5. Emergency fund gap
-  if (d.actualBalance < d.emergencyFund * 1.2) {
+  // 5. Emergency fund: not backed by cash (outranks), else rebuild after a recent use.
+  const backing = emergencyBacking(d.actualBalance, d.emergencyFund)
+  const rebuild = emergencyRebuild(emergency.target, d.emergencyFund)
+  if (backing) {
     suggestions.push({
       type: 'alert',
-      title: 'Emergency fund is thin',
-      detail: `Your total balance (${fmt(d.actualBalance)}) is close to your emergency fund (${fmt(d.emergencyFund)}). Try to maintain at least 20% buffer above it.`,
+      title: 'Emergency fund isn’t fully backed',
+      detail: `Only ${fmt(backing.backed)} of your ${fmt(backing.reserve)} reserve is backed by your account balance. Top up an account, or take out ${fmt(backing.shortfall)} from the fund so it matches what you have.`,
+      saving: null,
+    })
+  } else if (rebuild && emergency.recentUse && emergency.target?.target != null) {
+    const estimated = emergency.target.essentials.source === 'commitments'
+    suggestions.push({
+      type: 'reduce',
+      title: 'Rebuild your emergency fund',
+      detail: `You used ${fmt(emergency.recentUse.total)} from it in the last ${REBUILD_NUDGE_DAYS} days. Setting aside ${fmt(rebuild.monthly)} a month gets it back to your ${estimated ? 'estimated ' : ''}target of ${fmt(emergency.target.target)} in ${rebuild.months} months.`,
       saving: null,
     })
   }
@@ -142,11 +158,11 @@ function analyzeSavings(state: AppState, d: DerivedMetrics): Suggestion[] {
   return suggestions.slice(0, 5)
 }
 
-export function SavingsSuggestions({ state, d, autopilotEnabled }: Props) {
+export function SavingsSuggestions({ state, d, autopilotEnabled, emergencyTarget = null, emergencyRecentUse = null }: Props) {
   const c = useTheme()
   const [open, setOpen] = useState(false)
 
-  const suggestions = analyzeSavings(state, d)
+  const suggestions = analyzeSavings(state, d, { target: emergencyTarget, recentUse: emergencyRecentUse })
 
   const typeColor = (type: Suggestion['type']) => {
     if (type === 'alert') return { bg: '#FEF2F2', border: '#FECACA', icon: '#EF4444', text: '#991B1B' }
