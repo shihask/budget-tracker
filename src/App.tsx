@@ -890,7 +890,7 @@ function AppContent({ session }: { session: Session }) {
       const newSpent = d.weeklySpent + form.amount
       const newPct = d.weeklyBudget > 0 ? (newSpent / d.weeklyBudget) * 100 : 0
       if (prevPct < 90 && newPct >= 90) {
-        supabase.functions.invoke('push-budget-alert').catch(() => {})
+        supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()) } }).catch(() => {})
       }
     }
 
@@ -913,7 +913,7 @@ function AppContent({ session }: { session: Session }) {
       const newSpent = d.weeklySpent + form.amount
       const newPct = d.weeklyBudget > 0 ? (newSpent / d.weeklyBudget) * 100 : 0
       if (prevPct < 90 && newPct >= 90) {
-        supabase.functions.invoke('push-budget-alert').catch(() => {})
+        supabase.functions.invoke('push-budget-alert', { body: { today: localIso(new Date()) } }).catch(() => {})
       }
     }
 

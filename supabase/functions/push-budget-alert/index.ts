@@ -1,6 +1,9 @@
 // Called from the frontend when a transaction pushes weekly spend past 90%.
 // Verifies the user's JWT, does an authoritative spend check, then sends.
+// The check counts exactly what the app's budget card counts (scope, ring-fenced
+// life events, reimbursements, emergency use) — see ./spend.ts.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { budgetSpent, periodStart, type SpendRow } from './spend.ts'
 // @ts-ignore
 import webpush from 'npm:web-push'
 
@@ -35,7 +38,7 @@ Deno.serve(async (req) => {
     // Check user prefs
     const { data: settings } = await supabase
       .from('settings')
-      .select('notify_budget_alert, notifications_enabled, weekly_budget, budget_period')
+      .select('notify_budget_alert, notifications_enabled, weekly_budget, budget_period, weekly_start_day, monthly_start_date, weekly_budget_scope')
       .eq('user_id', user.id)
       .single()
 
@@ -43,32 +46,52 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ skipped: true }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
-    // Authoritative spend check
-    const now = new Date()
+    // Authoritative spend check, for the user's local date. The app sends it
+    // (the server runs in UTC, the user doesn't); anything else falls back to
+    // the UTC date. Accepted only within a day of it.
+    const body = await req.json().catch(() => ({}))
+    const utcToday = new Date().toISOString().slice(0, 10)
+    const dayMs = 86_400_000
+    const today = typeof body?.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
+      && Math.abs(Date.parse(body.today) - Date.parse(utcToday)) <= dayMs
+      ? body.today : utcToday
     const period = settings.budget_period ?? 'weekly'
-    let periodStart: string
-    if (period === 'daily') {
-      periodStart = now.toISOString().slice(0, 10)
-    } else if (period === 'monthly') {
-      periodStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
-    } else {
-      const day = now.getDay()
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1)
-      periodStart = new Date(now.getFullYear(), now.getMonth(), diff).toISOString().slice(0, 10)
+    const start = periodStart(today, settings)
+
+    const cols = 'id, amount, transaction_type, transaction_date, category_id, event_id, split_group_id, reimbursement_for, emergency_use, created_at'
+    const [periodRes, recoveriesRes, catsRes, eventsRes] = await Promise.all([
+      supabase.from('transactions').select(cols)
+        .eq('user_id', user.id).eq('transaction_type', 'expense').gte('transaction_date', start),
+      // Every reimbursement: one can arrive months after the expense it nets.
+      supabase.from('transactions').select(cols)
+        .eq('user_id', user.id).not('reimbursement_for', 'is', null),
+      supabase.from('categories').select('id, group_name').eq('user_id', user.id),
+      supabase.from('events').select('id').eq('user_id', user.id).eq('excluded_from_budget', true),
+    ])
+    for (const r of [periodRes, recoveriesRes, catsRes, eventsRes]) if (r.error) throw r.error
+    const rows: SpendRow[] = [...(periodRes.data ?? []), ...(recoveriesRes.data ?? [])] as SpendRow[]
+
+    // A reimbursed split group is netted across all its legs; fetch any leg
+    // that sits outside the period (normally none — legs share a date).
+    const have = new Set(rows.map(r => r.id))
+    const reimbursedGroups = [...new Set(rows
+      .filter(r => r.reimbursement_for)
+      .map(r => rows.find(x => x.id === r.reimbursement_for)?.split_group_id)
+      .filter((g): g is string => !!g))]
+    if (reimbursedGroups.length > 0) {
+      const { data: legs, error } = await supabase.from('transactions').select(cols)
+        .eq('user_id', user.id).in('split_group_id', reimbursedGroups)
+      if (error) throw error
+      for (const l of (legs ?? []) as SpendRow[]) if (!have.has(l.id)) { rows.push(l); have.add(l.id) }
     }
 
-    const { data: txns } = await supabase
-      .from('transactions')
-      .select('amount, emergency_use')
-      .eq('user_id', user.id)
-      .eq('transaction_type', 'expense')
-      .gte('transaction_date', periodStart)
-
-    // Emergency-funded spend is kept out of the budget, as in the app's
-    // budgetSpend() (src/lib/reimbursements.ts). emergency_use is maintained by
-    // the database (20261201000002_transaction_emergency_use.sql).
-    const spent = (txns ?? []).reduce((s: number, t: any) =>
-      s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
+    const spent = budgetSpent({
+      rows,
+      categoryGroups: new Map((catsRes.data ?? []).map((c: any) => [c.id, c.group_name ?? ''])),
+      ringFencedEventIds: new Set((eventsRes.data ?? []).map((e: any) => e.id)),
+      settings,
+      today,
+    })
     const budget = settings.weekly_budget ?? 5000
     const pct = budget > 0 ? (spent / budget) * 100 : 0
 

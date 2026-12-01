@@ -80,6 +80,11 @@ What the ledger adds is **who writes** the reserve and a history of every change
   change both sides: `push-budget-alert`, `push-evening-recap` (budget remaining), `push-morning-alerts`
   (budget status), `push-weekly-summary` (% of budget), `push-financial-coach` (week pace). Their
   spending reports (today's spend, category spikes) keep full amounts, like the app.
+  `push-budget-alert` goes further: `supabase/functions/push-budget-alert/spend.ts` is a full port of
+  the budget card's count (scope, ring-fenced events, reimbursements incl. split spread, emergency use,
+  period start from the app-sent local date), held equal to `derive().weeklySpent` by
+  `src/lib/__tests__/budget-alert-parity.test.ts`. Change the app's budget rules → change spend.ts.
+  The other four still use the simple sum (no scope / events / reimbursement netting).
 - Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
   `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.
 
@@ -114,8 +119,6 @@ What the ledger adds is **who writes** the reserve and a history of every change
   doesn't count. `useEmergencyTarget` re-reads it whenever the reserve moves.
 
 ## Limitations (V1)
-- `push-budget-alert` still ignores budget scope, life events and reimbursements (older gap); it
-  only subtracts `emergency_use`.
 - An expense queued offline can't use the fund until it syncs (the sheet says so).
 - Clients cached before this release that still write `emergency_fund` directly get the guard's
   PT422 until they update.
