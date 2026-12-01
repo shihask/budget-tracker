@@ -4,7 +4,7 @@ import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
 import { loadFrozenSnapshot, saveFrozenSnapshot, freezeFromCalc } from '@/lib/challenge-snapshot'
 import { iso, parseIso, addDays, TODAY } from '@/lib/utils'
 import { ringFencedEventIds, countsTowardBudget } from '@/lib/events'
-import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { forSpendAnalytics, budgetSpend } from '@/lib/reimbursements'
 import type { AppState, DerivedMetrics } from '@/types'
 
 export interface DailyChallengeState {
@@ -112,7 +112,7 @@ export function useDailyChallenge(
         const daySpent = forSpendAnalytics(state.transactions)
           .filter(t => t.transaction_type === 'expense' && t.transaction_date === dateStr
             && !excluded.includes(t.id) && countsTowardBudget(t, ringFenced))
-          .reduce((s, t) => s + spendAmount(t), 0)
+          .reduce((s, t) => s + budgetSpend(t), 0)
         const dayTarget = targets[dayDifficulty]
         const savedAmt = dayTarget - daySpent
         const result = daySpent <= dayTarget ? 'success' : 'miss'

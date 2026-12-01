@@ -1,7 +1,7 @@
 import type { AppState, DerivedMetrics } from '@/types'
 import { buildCashFlowForecast, daysUntil, type CashFlowEvent } from '@/lib/cashflow'
 import { getIncomePattern } from '@/lib/income-pattern'
-import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { forSpendAnalytics, spendAmount, budgetSpend } from '@/lib/reimbursements'
 import { ringFencedEventIds, countsTowardBudget } from '@/lib/events'
 import { catById, isSystemTx, makeScopeFilter, budgetPeriodStart } from '@/lib/data'
 import { getMovementClass } from '@/lib/money-movement'
@@ -126,7 +126,7 @@ function weeklyOf(state: AppState, d: DerivedMetrics): CfoWeekly {
   for (const t of forSpendAnalytics(state.transactions)) {
     if (!matches(t, catMap) || new Date(t.transaction_date) < start) continue
     const name = catMap[t.category_id ?? '']?.name ?? 'Uncategorized'
-    totals[name] = (totals[name] ?? 0) + spendAmount(t)
+    totals[name] = (totals[name] ?? 0) + budgetSpend(t)
   }
   const topCats = Object.entries(totals)
     .sort((a, b) => b[1] - a[1]).slice(0, 3)

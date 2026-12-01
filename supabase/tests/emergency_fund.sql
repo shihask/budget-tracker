@@ -1,9 +1,11 @@
--- Emergency Fund ledger verification: the three invariants after every
+-- Emergency Fund ledger verification: the four invariants after every
 -- operation, idempotent retry, changed retry (incl. after a zero-delta call),
 -- refused calls leaving no claim, set_use validation and clamping, the restore
 -- triggers (edit down, type change, delete, delete rolled back), the settings
--- guard, RLS, per-user request ids, and account deletion with a linked use.
--- See supabase/migrations/20261130000001_emergency_fund_ledger.sql.
+-- guard, RLS, per-user request ids, account deletion with a linked use, and the
+-- transactions.emergency_use mirror (I4) with its guard.
+-- See supabase/migrations/20261130000001_emergency_fund_ledger.sql and
+-- 20261201000002_transaction_emergency_use.sql (both must be applied).
 --
 -- NON-PRODUCTION DATABASE ONLY. One transaction ending in ROLLBACK, throwaway
 -- users only. Paste into the SQL editor of a non-prod project, or:
@@ -83,6 +85,15 @@ BEGIN
   ) x WHERE used < 0 OR used > CASE WHEN ty = 'expense' THEN amount ELSE 0 END LIMIT 1;
   IF FOUND THEN
     RAISE EXCEPTION '%: I3 broken for % (used % of %)', p_label, v_bad.id, v_bad.used, v_bad.amount;
+  END IF;
+  -- I4: every row's emergency_use mirror = its net use in the ledger
+  SELECT * INTO v_bad FROM (
+    SELECT t.id, t.emergency_use,
+           coalesce((SELECT -sum(e.delta) FROM public.emergency_fund_entries e WHERE e.transaction_id = t.id), 0) AS used
+      FROM public.transactions t WHERE t.user_id = p_user
+  ) x WHERE emergency_use <> used LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION '%: I4 broken for % (row says %, ledger says %)', p_label, v_bad.id, v_bad.emergency_use, v_bad.used;
   END IF;
 END $$;
 
@@ -323,6 +334,53 @@ BEGIN
     RAISE EXCEPTION '21: C''s ledger survived account deletion';
   END IF;
   RAISE NOTICE '21b account deletion ok';
+
+  -- ── 22. emergency_use guard: client writes are ignored, never refused ────
+  -- E4 (5,000) currently has no use. Give it 1,000 through the RPC first.
+  r := pg_temp.ef_call(A, format($q$SELECT public.mp_emergency_fund_set_use('00000000-0000-4000-ef10-000000000040', %L, 1000)$q$, E4));
+  IF (SELECT emergency_use FROM public.transactions WHERE id = E4::uuid) <> 1000 THEN RAISE EXCEPTION '22: mirror not set by set_use'; END IF;
+  PERFORM pg_temp.ef_expect(A, 3131, 14, '22 set_use writes the mirror');
+  -- a) Direct raise and direct clear: both silently kept at 1,000; the save itself succeeds.
+  PERFORM pg_temp.as_user(A);
+  SET LOCAL ROLE authenticated;
+  UPDATE public.transactions SET emergency_use = 5000, description = 'Car repair (edited)' WHERE id = E4::uuid;
+  UPDATE public.transactions SET emergency_use = 0 WHERE id = E4::uuid;
+  RESET ROLE;
+  IF (SELECT emergency_use FROM public.transactions WHERE id = E4::uuid) <> 1000 THEN RAISE EXCEPTION '22a: client write changed the mirror'; END IF;
+  IF (SELECT description FROM public.transactions WHERE id = E4::uuid) <> 'Car repair (edited)' THEN RAISE EXCEPTION '22a: the rest of the edit was lost'; END IF;
+  PERFORM pg_temp.ef_expect(A, 3131, 14, '22a direct writes ignored');
+  -- b) A whole-row resend that also cuts the amount below the use: guard keeps
+  --    1,000, then the restore trigger lowers it to 600 and gives 400 back.
+  PERFORM pg_temp.as_user(A);
+  SET LOCAL ROLE authenticated;
+  UPDATE public.transactions SET amount = 600, emergency_use = 9999 WHERE id = E4::uuid;
+  RESET ROLE;
+  IF (SELECT emergency_use FROM public.transactions WHERE id = E4::uuid) <> 600 THEN RAISE EXCEPTION '22b: mirror %', (SELECT emergency_use FROM public.transactions WHERE id = E4::uuid); END IF;
+  PERFORM pg_temp.ef_expect(A, 3531, 15, '22b cut + client value → restore wins');
+  -- c) An insert can't arrive pre-funded (a duplicate copying the row).
+  PERFORM pg_temp.as_user(A);
+  SET LOCAL ROLE authenticated;
+  INSERT INTO public.transactions (id, user_id, transaction_date, description, amount, transaction_type, from_account_id, emergency_use)
+  VALUES ('00000000-0000-4000-ef03-0000000000e5', A, '2026-11-30', 'Copy', 600, 'expense', '00000000-0000-4000-ef01-00000000000a', 600);
+  RESET ROLE;
+  IF (SELECT emergency_use FROM public.transactions WHERE id = '00000000-0000-4000-ef03-0000000000e5') <> 0 THEN RAISE EXCEPTION '22c: insert kept a client mirror'; END IF;
+  PERFORM pg_temp.ef_expect(A, 3531, 15, '22c insert forced to 0');
+  -- d) The flag is transaction-local and reset: after an RPC in this same
+  --    transaction, a client write is still ignored.
+  IF coalesce(current_setting('mp.emergency_fund', true), 'off') <> 'off' THEN RAISE EXCEPTION '22d: flag left on'; END IF;
+  -- e) Untoggle clears the mirror; the expense then counts in full.
+  r := pg_temp.ef_call(A, format($q$SELECT public.mp_emergency_fund_set_use('00000000-0000-4000-ef10-000000000041', %L, 0)$q$, E4));
+  IF (SELECT emergency_use FROM public.transactions WHERE id = E4::uuid) <> 0 THEN RAISE EXCEPTION '22e: mirror not cleared'; END IF;
+  PERFORM pg_temp.ef_expect(A, 4131, 16, '22e untoggle clears the mirror');
+  -- f) The CHECK backs it all up: even the trusted path can't exceed the amount.
+  BEGIN
+    PERFORM set_config('mp.emergency_fund', 'on', true);
+    UPDATE public.transactions SET emergency_use = 601 WHERE id = E4::uuid;
+    RAISE EXCEPTION '22f: CHECK did not fire';
+  EXCEPTION WHEN check_violation THEN
+    PERFORM set_config('mp.emergency_fund', 'off', true);
+    RAISE NOTICE '22f ok — CHECK refused emergency_use above the amount';
+  END;
 END $$;
 
 SELECT 'EMERGENCY FUND CHECKS PASSED' AS result;

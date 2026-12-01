@@ -33,6 +33,15 @@ export const isReimbursement = (t: Transaction): boolean => !!t.reimbursement_fo
  *  it is safe anywhere — and greppable when auditing coverage. */
 export const spendAmount = (t: AnalyticsTransaction): number => t.net_amount ?? t.amount
 
+/** What a row costs the Spending Budget (weekly/cycle pacing, its charts, Mint's
+ *  weekly read) and the Daily Challenge: net spend minus the part the emergency
+ *  fund covered. `amount` is never rewritten; balances, cash flow, category
+ *  analytics, Budget Strategy and Kakeibo keep reading spendAmount. */
+export const budgetSpend = (t: AnalyticsTransaction): number => {
+  const covered = Number(t.emergency_use ?? 0)
+  return covered > 0 ? Math.max(0, round2(spendAmount(t) - covered)) : spendAmount(t)
+}
+
 // ── Split groups ────────────────────────────────────────────────────────────
 // A split expense is N ordinary rows sharing a split_group_id, with no parent row.
 // Excluding split legs would make a ₹300-Axis + ₹108-Cash gift unreimbursable — a

@@ -3,7 +3,7 @@ import type { AppState } from '@/types'
 import { getIncomePattern } from '@/lib/income-pattern'
 import { getCurrentFinancialCycle, type FinancialCycle } from '@/lib/financial-cycle'
 import { ringFencedEventIds, countsTowardBudget } from '@/lib/events'
-import { forSpendAnalytics, spendAmount, type AnalyticsTransaction } from '@/lib/reimbursements'
+import { forSpendAnalytics, budgetSpend, type AnalyticsTransaction } from '@/lib/reimbursements'
 
 export interface PlantGrowth {
   leaves: number
@@ -77,7 +77,7 @@ function getPlantGrowth(leaves: number, streak: number): PlantGrowth {
 function getDailyExpenses(transactions: AnalyticsTransaction[], dateStr: string, excluded: string[]): number {
   return transactions
     .filter(t => t.transaction_type === 'expense' && t.transaction_date === dateStr && !excluded.includes(t.id))
-    .reduce((s, t) => s + spendAmount(t), 0)
+    .reduce((s, t) => s + budgetSpend(t), 0)
 }
 
 // computeChallenge() does not calculate cash availability — it consumes a precomputed
@@ -128,7 +128,7 @@ export function computeChallenge(
   const thirtyDaysAgo = iso(addDays(TODAY, -30))
   const totalLast30 = transactions
     .filter(t => t.transaction_type === 'expense' && t.transaction_date >= thirtyDaysAgo && t.transaction_date <= todayStr)
-    .reduce((s, t) => s + spendAmount(t), 0)
+    .reduce((s, t) => s + budgetSpend(t), 0)
   const avgDailySpend30 = totalLast30 / 30
 
   let recommendedDifficulty: 'easy' | 'medium' | 'hard'
@@ -294,13 +294,13 @@ function getTodaysWin(
   const todayByCategory: Record<string, number> = {}
   transactions
     .filter(t => t.transaction_type === 'expense' && t.transaction_date === todayStr && !excluded.includes(t.id) && t.category_id)
-    .forEach(t => { todayByCategory[t.category_id!] = (todayByCategory[t.category_id!] ?? 0) + spendAmount(t) })
+    .forEach(t => { todayByCategory[t.category_id!] = (todayByCategory[t.category_id!] ?? 0) + budgetSpend(t) })
 
   const topCatId = Object.entries(todayByCategory).sort((a, b) => b[1] - a[1])[0]?.[0]
   if (topCatId) {
     const last30ForCat = transactions
       .filter(t => t.transaction_type === 'expense' && t.transaction_date >= thirtyDaysAgo && t.transaction_date <= todayStr && t.category_id === topCatId)
-      .reduce((s, t) => s + spendAmount(t), 0)
+      .reduce((s, t) => s + budgetSpend(t), 0)
     const avg30DailyForCat = last30ForCat / 30
     if (todayByCategory[topCatId] < avg30DailyForCat * 0.8) {
       const catName = transactions.find(t => t.category_id === topCatId && t.category)?.category?.name

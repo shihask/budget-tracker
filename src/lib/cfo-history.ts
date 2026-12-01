@@ -1,6 +1,6 @@
 import type { AppState } from '@/types'
 import type { CfoSnapshot } from '@/lib/cfo-snapshot'
-import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { forSpendAnalytics, budgetSpend } from '@/lib/reimbursements'
 import { catById, makeScopeFilter } from '@/lib/data'
 
 /* ============================================================================
@@ -94,7 +94,7 @@ export function lifestyleSpendSince(state: AppState, sinceIso: string): number {
   const matches = makeScopeFilter(state)
   return Math.round(forSpendAnalytics(state.transactions)
     .filter(t => matches(t, catMap) && Date.parse(t.created_at ?? t.transaction_date) >= since)
-    .reduce((s, t) => s + spendAmount(t), 0))
+    .reduce((s, t) => s + budgetSpend(t), 0))
 }
 
 export function computeDeltas(baseline: CfoCheck, s: CfoSnapshot, state: AppState): CfoDeltas {

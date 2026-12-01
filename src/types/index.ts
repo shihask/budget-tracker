@@ -90,6 +90,11 @@ export interface Transaction {
   // There is deliberately no `reimbursed_at` sibling to event_linked_at: this row's
   // own transaction_date already IS the day the money came back.
   reimbursement_for?: string | null
+  /** How much of this expense the emergency fund covers — a database-maintained
+   *  mirror of its net use in the ledger (20261201000002). Read-only for the
+   *  client: the server ignores writes. Kept out of the Spending Budget and
+   *  Daily Challenge via budgetSpend(); everything else reads the full amount. */
+  emergency_use?: number
   // On a processing-fee expense: the credit-card-to-bank transfer it was charged
   // with (src/lib/card-transfer.ts). Written only by mp_execute_card_to_bank; both
   // legs are locked and deleted together by mp_delete_card_to_bank. null = not a fee.

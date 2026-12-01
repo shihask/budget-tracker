@@ -11,7 +11,7 @@ import { getRemainingObligations } from '@/lib/obligations'
 import { buildCashFlowForecast, summarizeCashFlow } from '@/lib/cashflow'
 import { estimateHistoricalDailyIncome, calculateAvgDailySpending, calculateSafeUntilDays, calculateTodaySummary, calculateWeekSummary } from '@/lib/variable-income'
 import { ringFencedEventIds, countsTowardBudget } from '@/lib/events'
-import { forSpendAnalytics, spendAmount, isReimbursement } from '@/lib/reimbursements'
+import { forSpendAnalytics, spendAmount, budgetSpend, isReimbursement } from '@/lib/reimbursements'
 
 // System transactions (opening_balance, balance_adjustment) must never count as real income/expense.
 // Also covers legacy transactions created before the dedicated types existed (category-group fallback).
@@ -101,7 +101,7 @@ export function derive(state: AppState): DerivedMetrics {
   const spendTxns = forSpendAnalytics(state.transactions)
   const weeklySpent = spendTxns
     .filter(t => matchesScope(t, catMap) && new Date(t.transaction_date) >= periodStart)
-    .reduce((s, t) => s + spendAmount(t), 0)
+    .reduce((s, t) => s + budgetSpend(t), 0)
   const weeklyRemaining = weeklyBudget - weeklySpent
   const weeklyPct = weeklyBudget ? (weeklySpent / weeklyBudget) * 100 : 0
 
@@ -129,7 +129,7 @@ export function derive(state: AppState): DerivedMetrics {
 
     cycleSpent = spendTxns
       .filter(tx => matchesScope(tx, catMap) && new Date(tx.transaction_date) >= cycle.cycleStart)
-      .reduce((s, tx) => s + spendAmount(tx), 0)
+      .reduce((s, tx) => s + budgetSpend(tx), 0)
 
     // Freeze the opening "envelope" once per cycle so % used / remaining don't
     // move every time realFreeMoney shrinks from the same spending they measure.
@@ -208,7 +208,7 @@ export function weeklyTrend(state: AppState, days: number = 7): TrendPoint[] {
   return Array.from({ length: days }, (_, i) => {
     const d = addDays(TODAY, -(days - 1 - i))
     const dayTxns = txns.filter(t => isLifestyle(t, catMap) && t.transaction_date === iso(d))
-    const total = dayTxns.reduce((s, t) => s + spendAmount(t), 0)
+    const total = dayTxns.reduce((s, t) => s + budgetSpend(t), 0)
     const label = days <= 7
       ? ['Su','Mo','Tu','We','Th','Fr','Sa'][d.getDay()]
       : `${d.getDate()}/${d.getMonth() + 1}`
@@ -225,7 +225,7 @@ export function weeklyBars(state: AppState, weeks: number = 12): BarPoint[] {
     const ws = addDays(WEEK_START, -7 * wOff)
     const we = addDays(ws, 7)
     const weekTxns = txns.filter(t => isLifestyle(t, catMap) && new Date(t.transaction_date) >= ws && new Date(t.transaction_date) < we)
-    const total = weekTxns.reduce((s, t) => s + spendAmount(t), 0)
+    const total = weekTxns.reduce((s, t) => s + budgetSpend(t), 0)
     return { label: wOff === 0 ? 'This wk' : wOff + 'w ago', value: Math.round(total * 100) / 100, transactions: weekTxns }
   })
 }

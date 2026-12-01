@@ -59,12 +59,16 @@ Deno.serve(async (req) => {
 
     const { data: txns } = await supabase
       .from('transactions')
-      .select('amount')
+      .select('amount, emergency_use')
       .eq('user_id', user.id)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', periodStart)
 
-    const spent = (txns ?? []).reduce((s: number, t: any) => s + t.amount, 0)
+    // Emergency-funded spend is kept out of the budget, as in the app's
+    // budgetSpend() (src/lib/reimbursements.ts). emergency_use is maintained by
+    // the database (20261201000002_transaction_emergency_use.sql).
+    const spent = (txns ?? []).reduce((s: number, t: any) =>
+      s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
     const budget = settings.weekly_budget ?? 5000
     const pct = budget > 0 ? (spent / budget) * 100 : 0
 

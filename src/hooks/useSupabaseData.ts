@@ -612,11 +612,24 @@ export function useSupabaseData(userId: string) {
 
   /** After a delete or edit of an expense, the restore trigger may have moved the
    *  reserve server-side; re-read it so the dashboard matches. Best effort. */
-  const refreshEmergencyFund = useCallback(async () => {
+  const refreshEmergencyFund = useCallback(async (transactionId?: string) => {
     const { data, error } = await supabase.from('settings').select('emergency_fund').eq('user_id', userId).limit(1).single()
     if (error || !data) return
     const reserve = Number((data as { emergency_fund: number }).emergency_fund)
     setState(s => s.settings.emergency_fund === reserve ? s : { ...s, settings: { ...s.settings, emergency_fund: reserve } })
+    // The restore trigger may also have lowered transactions.emergency_use (the
+    // budget reads it): re-read it for the edited row and every loaded row that
+    // had a use. A handful of ids at most.
+    const ids = new Set(stateRef.current.transactions.filter(t => (t.emergency_use ?? 0) > 0).map(t => t.id))
+    if (transactionId) ids.add(transactionId)
+    if (ids.size === 0) return
+    const { data: rows, error: rowsErr } = await supabase.from('transactions').select('id, emergency_use').in('id', [...ids])
+    if (rowsErr || !rows) return
+    const fresh = new Map((rows as { id: string; emergency_use: number }[]).map(r => [r.id, Number(r.emergency_use)]))
+    setState(s => ({
+      ...s,
+      transactions: s.transactions.map(t => fresh.has(t.id) && fresh.get(t.id) !== (t.emergency_use ?? 0) ? { ...t, emergency_use: fresh.get(t.id) } : t),
+    }))
   }, [userId])
 
   const deleteTransaction = useCallback(async (t: Transaction) => {
@@ -1111,7 +1124,7 @@ export function useSupabaseData(userId: string) {
       }))
       // trg_transactions_ef_restore_update gives back a use when an expense is cut
       // below it or stops being an expense.
-      if (old.transaction_type === 'expense') void refreshEmergencyFund()
+      if (old.transaction_type === 'expense') void refreshEmergencyFund(old.id)
     } catch (err) { console.error('Failed to update transaction:', err); throw err }
   }, [refreshEmergencyFund])
 
@@ -2269,7 +2282,13 @@ export function useSupabaseData(userId: string) {
       p_client_id: input.clientId, p_transaction_id: input.transactionId, p_amount: input.amount,
     })
     if (error) throw error
-    return applyEmergencyResult(data)
+    const r = applyEmergencyResult(data)
+    // The RPC also wrote transactions.emergency_use = applied_use (replays carry it too).
+    if (r?.applied_use !== undefined && r.applied_use !== null) {
+      const used = Number(r.applied_use)
+      setState(s => ({ ...s, transactions: s.transactions.map(t => t.id === input.transactionId ? { ...t, emergency_use: used } : t) }))
+    }
+    return r
   }, [applyEmergencyResult])
 
   /** The ledger, newest first. Read on demand (the page, an edit sheet) — never on boot. */

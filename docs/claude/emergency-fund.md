@@ -13,7 +13,8 @@ What the ledger adds is **who writes** the reserve and a history of every change
 | File | Purpose |
 |---|---|
 | `supabase/migrations/20261130000001_emergency_fund_ledger.sql` | Tables, guard, helpers, two RPCs, two restore triggers, backfill. **Apply by hand in the SQL editor** |
-| `supabase/tests/emergency_fund.sql` | Rolled-back verification of every rule below. **Non-production DB only** |
+| `supabase/migrations/20261201000002_transaction_emergency_use.sql` | `transactions.emergency_use` mirror, its guard, set_use + restore trigger writing it, backfill |
+| `supabase/tests/emergency_fund.sql` | Rolled-back verification of every rule below (needs both migrations). **Non-production DB only** |
 | `src/lib/emergency-fund.ts` | Client mirrors: `emergencyUseBlock`, `clampedUse`, `emergencyUseOf`, `adjustPreview`, labels, error text |
 | `src/hooks/useSupabaseData.ts` | `changeEmergencyFund`, `setEmergencyUse`, `fetchEmergencyLedger`, `fetchEmergencyUse`, `refreshEmergencyFund` |
 | `src/components/EmergencyFundPage.tsx` | The page: reserve, Set aside / Take out / Set exact, history |
@@ -51,13 +52,33 @@ What the ledger adds is **who writes** the reserve and a history of every change
   the link is nulled; its note keeps the expense description. `user_id` cascades from `auth.users`.
 - **Invariants** (asserted after every operation in the SQL test):
   I1 `balance_after = previous balance_after + delta` (by `seq`), I2 `settings.emergency_fund =
-  latest balance_after`, I3 per transaction `0 ≤ net use ≤ amount`.
+  latest balance_after`, I3 per transaction `0 ≤ net use ≤ amount`, I4 `transactions.emergency_use =
+  net use` for every row.
 - **Client:** the switch is hidden offline, on split payments, on a household share, on a card
   expense and with a zero reserve. A failed follow-up after Quick Add keeps the sheet with Retry
   (same client id) / Keep without fund, and Save locked so the expense can't be saved twice. The
   edit sheet only calls set_use when the switch or the amount changed; Save again retries with the
   same key. Ledger reads are on demand (page, edit sheet), never on boot.
 - Analytics are unchanged: an emergency expense is ordinary spending (amount never rewritten).
+
+## Out of the weekly budget (`emergency_use`)
+- `transactions.emergency_use` = how much of the expense the fund covers: a **database-maintained
+  mirror** of its net use, so budget maths reads it off the row (like `event_id`) with no ledger read.
+  CHECK `0 ≤ emergency_use ≤ amount` (0 always allowed).
+- **Writers**, all under the flag `mp.emergency_fund`: `mp_emergency_fund_set_use` (= applied use) and
+  `mp_ef_restore_use` (sets `NEW.emergency_use` when it restores). `trg_transactions_ef_guard_use`
+  makes every other write a silent no-op (UPDATE keeps the old value, INSERT forces 0). It ignores
+  rather than refuses because edit sheets / duplicates may resend whole rows. Its name sorts before
+  `trg_transactions_ef_restore_update` on purpose: on a cut + client value, the guard resets first,
+  then the restore lowers it.
+- **`budgetSpend(t)`** (`src/lib/reimbursements.ts`) = `max(0, spendAmount(t) − emergency_use)`. Used
+  by: weekly/cycle spent (`derive`), `weeklyTrend` / `weeklyBars`, Mint's weekly read
+  (`cfo-snapshot` `weeklyOf`, `cfo-history` `lifestyleSpendSince`), every Daily Challenge spend read
+  (`challenge.ts`, `useDailyChallenge`). Everything else (balances, cash flow, category analytics,
+  Budget Strategy, Kakeibo, essentials for the target) keeps `spendAmount`.
+- **Edge Function:** `push-budget-alert` subtracts `emergency_use` too — change both sides.
+- Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
+  `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.
 
 ## Target and coverage
 - `target = emergency_target_months × monthly essentials`, `covers = reserve / monthly essentials`
@@ -90,7 +111,12 @@ What the ledger adds is **who writes** the reserve and a history of every change
   doesn't count. `useEmergencyTarget` re-reads it whenever the reserve moves.
 
 ## Limitations (V1)
-- Emergency expenses still count toward the weekly budget and Daily Challenge.
+- `push-budget-alert` still ignores budget scope, life events and reimbursements (older gap); it
+  only subtracts `emergency_use`.
+- Four more push functions also compare spend with `weekly_budget` and still use full amounts:
+  `push-evening-recap` ("budget remaining"), `push-morning-alerts` (budget status),
+  `push-weekly-summary` (% of budget), `push-financial-coach` (week %). Each would need the same
+  `− emergency_use` (not done yet).
 - An expense queued offline can't use the fund until it syncs (the sheet says so).
 - Clients cached before this release that still write `emergency_fund` directly get the guard's
   PT422 until they update.
