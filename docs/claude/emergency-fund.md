@@ -82,8 +82,9 @@ What the ledger adds is **who writes** the reserve and a history of every change
   `derive().weeklySpent` by `src/lib/__tests__/budget-alert-parity.test.ts`. **Change the app's budget
   rules → change budget-spend.ts.** Users: `push-budget-alert` (local date sent by the app),
   `push-evening-recap` (budget remaining), `push-morning-alerts` (budget status), `push-weekly-summary`
-  (the week that ended yesterday, by `weekly_start_day`), `push-financial-coach` (week pace, by
-  `weekly_start_day`). The batch four load rows with `_shared/budget-inputs.ts` (paged past 1,000).
+  (the week that ended yesterday, by `weekly_start_day`, vs `weekShareOfBudget`: daily × 7, monthly ×
+  7 / days in the month period), `push-financial-coach` (`budgetPace` over the real period; none for
+  daily budgets). The batch four load rows with `_shared/budget-inputs.ts` (paged past 1,000).
   Their spending reports (today's spend, category spikes) keep full amounts, like the app.
 - Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
   `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.

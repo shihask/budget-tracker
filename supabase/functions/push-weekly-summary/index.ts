@@ -2,7 +2,7 @@
 // Sends a personalised weekly Mint summary to each subscribed user.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
-import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
+import { budgetSpent, periodStart, weekShareOfBudget } from '../_shared/budget-spend.ts'
 import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('settings')
-      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget, weekly_start_day, weekly_budget_scope')
+      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget, budget_period, weekly_start_day, monthly_start_date, weekly_budget_scope')
       .in('user_id', allUserIds)
 
     const enabledSettings = (settings ?? []).filter((s: any) => s.notifications_enabled && s.notify_weekly_summary !== false)
@@ -80,8 +80,11 @@ Deno.serve(async (req) => {
         const totalSpent = Math.round(budgetSpent({
           ...budgetInputs.get(s.user_id)!, settings: s, today, from: froms.get(s.user_id), to: yesterday,
         }))
-        const budget = s.weekly_budget ?? 5000
+        // weekly_budget is the amount for budget_period: compare the week with its
+        // weekly share (daily × 7, monthly × 7 / days in the month period).
+        const budget = weekShareOfBudget(s.weekly_budget ?? 5000, s, yesterday)
         const pct = budget > 0 ? Math.round((totalSpent / budget) * 100) : 0
+        const budgetName = (s.budget_period ?? 'weekly') === 'weekly' ? 'weekly budget' : 'budget for the week'
 
         let title = 'Mint Weekly Summary'
         let message: string
@@ -94,9 +97,9 @@ Deno.serve(async (req) => {
           message = `You spent ₹${totalSpent.toLocaleString('en-IN')} last week — ${pct - 100}% over budget. Let's aim lower this week.`
         } else if (pct > 80) {
           title = 'Mint Weekly Check-in'
-          message = `You used ${pct}% of your weekly budget last week (₹${totalSpent.toLocaleString('en-IN')}). Finish strong this week.`
+          message = `You used ${pct}% of your ${budgetName} last week (₹${totalSpent.toLocaleString('en-IN')}). Finish strong this week.`
         } else {
-          message = `Great week! You spent ₹${totalSpent.toLocaleString('en-IN')} — ${pct}% of your budget. Tracked ${daysTracked} of 7 days.`
+          message = `Great week! You spent ₹${totalSpent.toLocaleString('en-IN')} — ${pct}% of your ${budgetName}. Tracked ${daysTracked} of 7 days.`
         }
 
         const { data } = await supabase.functions.invoke('push-send', {

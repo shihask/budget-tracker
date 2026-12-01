@@ -140,3 +140,59 @@ export function budgetSpent(input: {
   }
   return round2(spent)
 }
+
+// ── Period length, week share, pace (weekly summary + financial coach) ──────
+
+const addDaysIso = (iso: string, n: number) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return ymd(new Date(Date.UTC(y, m - 1, d + n)))
+}
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
+
+/** Days in the budget period that contains `day` (1 / 7 / 28–31). Walks forward
+ *  until periodStart changes, so it follows periodStart exactly, including a
+ *  month start date past the month's end. */
+export function periodLength(day: string, s: BudgetSettings): number {
+  const start = periodStart(day, s)
+  for (let n = 1; n <= 32; n++) {
+    if (periodStart(addDaysIso(start, n), s) !== start) return n
+  }
+  return 31
+}
+
+/** weekly_budget holds the amount for budget_period. Its share for one 7-day
+ *  week: weekly as is, daily × 7, monthly × 7 / days in the month period that
+ *  contains `day`. */
+export function weekShareOfBudget(budget: number, s: BudgetSettings, day: string): number {
+  const period = s.budget_period ?? 'weekly'
+  if (period === 'daily') return budget * 7
+  if (period === 'monthly') return round2(budget * 7 / periodLength(day, s))
+  return budget
+}
+
+export interface BudgetPace {
+  /** Day of the period, 1-based (today included). */
+  elapsed: number
+  length: number
+  /** spent / budget, as %. */
+  pct: number
+  /** elapsed / length, as %. */
+  progress: number
+  /** Spend at the end of the period if today's daily rate holds. */
+  projected: number
+}
+
+/** Pace through the current budget period. Null for a daily budget: one day has
+ *  no pace to measure. */
+export function budgetPace(spent: number, budget: number, today: string, s: BudgetSettings): BudgetPace | null {
+  if ((s.budget_period ?? 'weekly') === 'daily' || !(budget > 0)) return null
+  const start = periodStart(today, s)
+  const length = periodLength(today, s)
+  const elapsed = Math.min(length, daysBetween(start, today) + 1)
+  return {
+    elapsed, length,
+    pct: (spent / budget) * 100,
+    progress: (elapsed / length) * 100,
+    projected: (spent / elapsed) * length,
+  }
+}
