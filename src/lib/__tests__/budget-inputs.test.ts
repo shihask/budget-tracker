@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loadBudgetInputs } from '../../../supabase/functions/_shared/budget-inputs.ts'
+import { loadBudgetInputs, loadTrackedDays } from '../../../supabase/functions/_shared/budget-inputs.ts'
 
 /** The batch push functions' loader: pages past PostgREST's 1,000-row cap,
  *  groups by user, pulls every reimbursement and any out-of-window split leg. */
@@ -17,6 +17,7 @@ function fakeDb(tables: Record<string, Row[]>, calls: string[] = []) {
             in(col: string, values: string[]) { rows = rows.filter(r => values.includes(r[col] as string)); return q },
             eq(col: string, value: unknown) { rows = rows.filter(r => r[col] === value); return q },
             gte(col: string, value: string) { rows = rows.filter(r => (r[col] as string) >= value); return q },
+            lte(col: string, value: string) { rows = rows.filter(r => (r[col] as string) <= value); return q },
             // Only ever called as .not(col, 'is', null).
             not(col: string) { rows = rows.filter(r => r[col] != null); return q },
             order(col: string) { rows.sort((a, b) => String(a[col]).localeCompare(String(b[col]))); return q },
@@ -68,5 +69,23 @@ describe('loadBudgetInputs', () => {
       ],
     }), ['u1'], '2026-11-01')
     expect(out.get('u1')!.rows.map(r => r.id).sort()).toEqual(['legA', 'legB', 'r1'])
+  })
+})
+
+describe("loadTrackedDays", () => {
+  it("distinct dates per user, expenses and commitments, inside the range, paged", async () => {
+    const many = Array.from({ length: 1500 }, (_, i) => exp(`e${String(i).padStart(5, "0")}`, "u1", i % 2 ? "2026-11-24" : "2026-11-25"))
+    const calls: string[] = []
+    const out = await loadTrackedDays(fakeDb({ transactions: [
+      ...many,
+      exp("c1", "u1", "2026-11-26", { transaction_type: "commitment" }),
+      exp("i1", "u1", "2026-11-27", { transaction_type: "income" }),     // not tracked spend
+      exp("x1", "u1", "2026-11-22"),                                       // before the range
+      exp("x2", "u1", "2026-11-30"),                                       // after the range
+      exp("b1", "u2", "2026-11-28"),
+    ] }, calls), ["u1", "u2"], "2026-11-23", "2026-11-29")
+    expect([...out.get("u1")!].sort()).toEqual(["2026-11-24", "2026-11-25", "2026-11-26"])
+    expect([...out.get("u2")!]).toEqual(["2026-11-28"])
+    expect(calls).toEqual(["transactions:0", "transactions:1000"])
   })
 })

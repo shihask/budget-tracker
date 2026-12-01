@@ -21,6 +21,7 @@ interface Query {
   in(col: string, values: string[]): Query
   eq(col: string, value: string | boolean): Query
   gte(col: string, value: string): Query
+  lte(col: string, value: string): Query
   not(col: string, op: string, value: null): Query
   order(col: string): Query
   range(from: number, to: number): PromiseLike<{ data: unknown[] | null; error: unknown }>
@@ -80,5 +81,22 @@ export async function loadBudgetInputs(client: { from(table: string): unknown },
   for (const r of rows) get(r.user_id).rows.push(r)
   for (const c of categories) get(c.user_id).categoryGroups.set(c.id, c.group_name ?? '')
   for (const e of events) get(e.user_id).ringFencedEventIds.add(e.id)
+  return out
+}
+
+/** Dates with at least one expense or commitment, per user, in [from, to] —
+ *  the weekly summary's "days tracked". Paged like the rest of this file. */
+export async function loadTrackedDays(client: { from(table: string): unknown }, userIds: string[], from: string, to: string): Promise<Map<string, Set<string>>> {
+  const supabase = client as Db
+  const out = new Map<string, Set<string>>()
+  if (userIds.length === 0) return out
+  const rows = await paged<{ id: string; user_id: string; transaction_date: string }>(() =>
+    supabase.from('transactions').select('id, user_id, transaction_date')
+      .in('user_id', userIds).in('transaction_type', ['expense', 'commitment'])
+      .gte('transaction_date', from).lte('transaction_date', to))
+  for (const r of rows) {
+    if (!out.has(r.user_id)) out.set(r.user_id, new Set())
+    out.get(r.user_id)!.add(r.transaction_date)
+  }
   return out
 }

@@ -3,7 +3,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
 import { budgetSpent, periodStart, weekShareOfBudget } from '../_shared/budget-spend.ts'
-import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
+import { loadBudgetInputs, loadTrackedDays } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -53,19 +53,13 @@ Deno.serve(async (req) => {
     const froms = new Map(enabledSettings.map((s: any) => [s.user_id, weekFrom(s)]))
     const earliest = [...froms.values()].sort()[0]
 
-    // Days tracked: any expense or commitment row in the user's week.
-    const { data: txns } = await supabase
-      .from('transactions')
-      .select('user_id, transaction_date')
-      .in('user_id', enabledUserIds)
-      .in('transaction_type', ['expense', 'commitment'])
-      .gte('transaction_date', earliest)
-      .lte('transaction_date', yesterday)
-    const daysByUser = new Map<string, Set<string>>()
-    for (const t of txns ?? []) {
-      if (t.transaction_date < (froms.get(t.user_id) ?? earliest)) continue
-      if (!daysByUser.has(t.user_id)) daysByUser.set(t.user_id, new Set())
-      daysByUser.get(t.user_id)!.add(t.transaction_date)
+    // Days tracked: any expense or commitment row in the user's week (paged, so
+    // a large batch of users can't truncate it). Fetched from the earliest week
+    // start, then trimmed to each user's own week.
+    const trackedDays = await loadTrackedDays(supabase, enabledUserIds, earliest, yesterday)
+    const daysTrackedFor = (uid: string) => {
+      const from = froms.get(uid) ?? earliest
+      return [...(trackedDays.get(uid) ?? [])].filter(d => d >= from).length
     }
 
     // Spent: every message pairs it with % of budget, so it counts exactly what
@@ -76,7 +70,7 @@ Deno.serve(async (req) => {
 
     await Promise.allSettled(
       enabledSettings.map(async (s: any) => {
-        const daysTracked = daysByUser.get(s.user_id)?.size ?? 0
+        const daysTracked = daysTrackedFor(s.user_id)
         const totalSpent = Math.round(budgetSpent({
           ...budgetInputs.get(s.user_id)!, settings: s, today, from: froms.get(s.user_id), to: yesterday,
         }))
