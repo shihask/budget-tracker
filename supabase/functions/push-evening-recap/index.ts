@@ -86,7 +86,7 @@ Deno.serve(async (req) => {
 
     const { data: periodTxns } = await supabase
       .from('transactions')
-      .select('id, user_id, amount, transaction_date, transaction_type')
+      .select('id, user_id, amount, transaction_date, transaction_type, emergency_use')
       .in('user_id', enabledUserIds)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', monthStart)
@@ -107,6 +107,10 @@ Deno.serve(async (req) => {
       recoveredByExpense.set(r.reimbursement_for, (recoveredByExpense.get(r.reimbursement_for) ?? 0) + r.amount)
     }
     const net = (t: any) => Math.max(0, t.amount - (recoveredByExpense.get(t.id) ?? 0))
+    // Emergency-funded spend is kept out of the budget, as in the app's budgetSpend()
+    // (src/lib/reimbursements.ts); emergency_use is maintained by the database.
+    // Only the budget figure uses it; today's "Spent" line reports full spending.
+    const budgetNet = (t: any) => Math.max(0, net(t) - Number(t.emergency_use ?? 0))
 
     let totalSent = 0
 
@@ -136,7 +140,7 @@ Deno.serve(async (req) => {
       const periodStart = getPeriodStart(uid)
       const periodSpend = (periodTxns ?? [])
         .filter((t: any) => t.user_id === uid && t.transaction_date >= periodStart)
-        .reduce((s: number, t: any) => s + net(t), 0)
+        .reduce((s: number, t: any) => s + budgetNet(t), 0)
       const remaining = Math.max(0, budget - periodSpend)
       const periodLabel = (settings?.budget_period ?? 'weekly') === 'daily' ? 'today' :
         (settings?.budget_period ?? 'weekly') === 'monthly' ? 'this month' : 'this week'

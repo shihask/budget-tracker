@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
 
     const { data: recentTxns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, transaction_type, category_id')
+      .select('user_id, amount, transaction_date, transaction_type, category_id, emergency_use')
       .in('user_id', enabledUserIds)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', lastMonthStart)
@@ -172,7 +172,10 @@ Deno.serve(async (req) => {
         const userTxns = (recentTxns ?? []).filter((t: any) =>
           t.user_id === uid && t.transaction_date >= periodStart
         )
-        const spent = userTxns.reduce((s: number, t: any) => s + t.amount, 0)
+        // Emergency-funded spend is kept out of the budget, as in the app's
+        // budgetSpend() (src/lib/reimbursements.ts). The spike check below keeps full amounts.
+        const spent = userTxns.reduce((s: number, t: any) =>
+          s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
         const pct = budget > 0 ? (spent / budget) * 100 : 0
         if (pct >= 90) {
           const remaining = Math.max(0, budget - spent)

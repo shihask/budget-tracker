@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
     // Fetch expense transactions for the week
     const { data: txns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, transaction_type')
+      .select('user_id, amount, transaction_date, transaction_type, emergency_use')
       .in('user_id', enabledUserIds)
       .in('transaction_type', ['expense', 'commitment'])
       .gte('transaction_date', from)
@@ -60,7 +60,9 @@ Deno.serve(async (req) => {
     const spendByUser: Record<string, { total: number; days: Set<string> }> = {}
     for (const t of txns ?? []) {
       if (!spendByUser[t.user_id]) spendByUser[t.user_id] = { total: 0, days: new Set() }
-      spendByUser[t.user_id].total += t.amount
+      // Every message here pairs the total with % of budget, so it is budget spend:
+      // emergency-funded spend left out, as in the app's budgetSpend().
+      spendByUser[t.user_id].total += Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0))
       spendByUser[t.user_id].days.add(t.transaction_date)
     }
 

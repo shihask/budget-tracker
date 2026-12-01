@@ -76,7 +76,10 @@ What the ledger adds is **who writes** the reserve and a history of every change
   (`cfo-snapshot` `weeklyOf`, `cfo-history` `lifestyleSpendSince`), every Daily Challenge spend read
   (`challenge.ts`, `useDailyChallenge`). Everything else (balances, cash flow, category analytics,
   Budget Strategy, Kakeibo, essentials for the target) keeps `spendAmount`.
-- **Edge Function:** `push-budget-alert` subtracts `emergency_use` too — change both sides.
+- **Edge Functions** subtract `emergency_use` wherever they compare spend with `weekly_budget` —
+  change both sides: `push-budget-alert`, `push-evening-recap` (budget remaining), `push-morning-alerts`
+  (budget status), `push-weekly-summary` (% of budget), `push-financial-coach` (week pace). Their
+  spending reports (today's spend, category spikes) keep full amounts, like the app.
 - Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
   `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.
 
@@ -113,10 +116,6 @@ What the ledger adds is **who writes** the reserve and a history of every change
 ## Limitations (V1)
 - `push-budget-alert` still ignores budget scope, life events and reimbursements (older gap); it
   only subtracts `emergency_use`.
-- Four more push functions also compare spend with `weekly_budget` and still use full amounts:
-  `push-evening-recap` ("budget remaining"), `push-morning-alerts` (budget status),
-  `push-weekly-summary` (% of budget), `push-financial-coach` (week %). Each would need the same
-  `− emergency_use` (not done yet).
 - An expense queued offline can't use the fund until it syncs (the sheet says so).
 - Clients cached before this release that still write `emergency_fund` directly get the guard's
   PT422 until they update.

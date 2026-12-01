@@ -57,7 +57,7 @@ Deno.serve(async (req) => {
 
     const { data: txns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, category_id, transaction_type')
+      .select('user_id, amount, transaction_date, category_id, transaction_type, emergency_use')
       .in('user_id', enabledIds)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', lastMonthStart)
@@ -86,7 +86,10 @@ Deno.serve(async (req) => {
 
         const thisMonthSpend = thisMonthTxns.reduce((s: number, t: any) => s + t.amount, 0)
         const lastMonthSpend = lastMonthTxns.reduce((s: number, t: any) => s + t.amount, 0)
-        const weeklySpend = weekTxns.reduce((s: number, t: any) => s + t.amount, 0)
+        // Emergency-funded spend is kept out of the budget pace, as in the app's
+        // budgetSpend() (src/lib/reimbursements.ts). Month-vs-month spikes keep full amounts.
+        const weeklySpend = weekTxns.reduce((s: number, t: any) =>
+          s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
 
         const budget = s.weekly_budget ?? 5000
         const weekPct = budget > 0 ? (weeklySpend / budget) * 100 : 0
