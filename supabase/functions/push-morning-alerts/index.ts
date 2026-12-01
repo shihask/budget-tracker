@@ -3,6 +3,8 @@
 // budget status, and spending spikes for each user.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
+import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
+import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -45,7 +47,7 @@ Deno.serve(async (req) => {
     // Filter by notification preferences
     const { data: allSettings } = await supabase
       .from('settings')
-      .select('user_id, notifications_enabled, notify_budget_alert, notify_commitments, weekly_budget, budget_period')
+      .select('user_id, notifications_enabled, notify_budget_alert, notify_commitments, weekly_budget, budget_period, weekly_start_day, monthly_start_date, weekly_budget_scope')
       .in('user_id', userIds)
 
     const settingsMap = new Map((allSettings ?? []).map((s: any) => [s.user_id, s]))
@@ -80,7 +82,7 @@ Deno.serve(async (req) => {
 
     const { data: recentTxns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, transaction_type, category_id, emergency_use')
+      .select('user_id, amount, transaction_date, transaction_type, category_id')
       .in('user_id', enabledUserIds)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', lastMonthStart)
@@ -93,16 +95,13 @@ Deno.serve(async (req) => {
 
     const catMap = new Map((allCategories ?? []).map((c: any) => [c.id, c.name]))
 
-    // Compute budget spend
-    const period = (uid: string) => settingsMap.get(uid)?.budget_period ?? 'weekly'
-    function getPeriodStart(uid: string): string {
-      const p = period(uid)
-      if (p === 'daily') return now.toISOString().slice(0, 10)
-      if (p === 'monthly') return thisMonthStart
-      const day = now.getDay()
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1)
-      return new Date(now.getFullYear(), now.getMonth(), diff).toISOString().slice(0, 10)
-    }
+    // Budget status counts exactly what the app's budget card counts — scope,
+    // ring-fenced events, reimbursements, emergency use, period start
+    // (../_shared/budget-spend.ts). Runs at 02:30 UTC, so the UTC date is the IST date.
+    const todayStr = now.toISOString().slice(0, 10)
+    const budgetUserIds = enabledUserIds.filter(uid => settingsMap.get(uid)?.notify_budget_alert !== false)
+    const starts = new Map(budgetUserIds.map(uid => [uid, periodStart(todayStr, settingsMap.get(uid) ?? {})]))
+    const budgetInputs = await loadBudgetInputs(supabase, budgetUserIds, [...starts.values()].sort()[0] ?? todayStr)
 
     let totalSent = 0
 
@@ -168,14 +167,8 @@ Deno.serve(async (req) => {
       // 3. Budget status
       if (settings?.notify_budget_alert !== false) {
         const budget = settings?.weekly_budget ?? 5000
-        const periodStart = getPeriodStart(uid)
-        const userTxns = (recentTxns ?? []).filter((t: any) =>
-          t.user_id === uid && t.transaction_date >= periodStart
-        )
-        // Emergency-funded spend is kept out of the budget, as in the app's
-        // budgetSpend() (src/lib/reimbursements.ts). The spike check below keeps full amounts.
-        const spent = userTxns.reduce((s: number, t: any) =>
-          s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
+        // The spike check below keeps full amounts (spending, not the budget).
+        const spent = budgetSpent({ ...budgetInputs.get(uid)!, settings: settings ?? {}, today: todayStr, from: starts.get(uid) })
         const pct = budget > 0 ? (spent / budget) * 100 : 0
         if (pct >= 90) {
           const remaining = Math.max(0, budget - spent)

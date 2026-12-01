@@ -76,15 +76,15 @@ What the ledger adds is **who writes** the reserve and a history of every change
   (`cfo-snapshot` `weeklyOf`, `cfo-history` `lifestyleSpendSince`), every Daily Challenge spend read
   (`challenge.ts`, `useDailyChallenge`). Everything else (balances, cash flow, category analytics,
   Budget Strategy, Kakeibo, essentials for the target) keeps `spendAmount`.
-- **Edge Functions** subtract `emergency_use` wherever they compare spend with `weekly_budget` —
-  change both sides: `push-budget-alert`, `push-evening-recap` (budget remaining), `push-morning-alerts`
-  (budget status), `push-weekly-summary` (% of budget), `push-financial-coach` (week pace). Their
-  spending reports (today's spend, category spikes) keep full amounts, like the app.
-  `push-budget-alert` goes further: `supabase/functions/push-budget-alert/spend.ts` is a full port of
-  the budget card's count (scope, ring-fenced events, reimbursements incl. split spread, emergency use,
-  period start from the app-sent local date), held equal to `derive().weeklySpent` by
-  `src/lib/__tests__/budget-alert-parity.test.ts`. Change the app's budget rules → change spend.ts.
-  The other four still use the simple sum (no scope / events / reimbursement netting).
+- **Edge Functions:** every push that compares spend with `weekly_budget` counts it with
+  `supabase/functions/_shared/budget-spend.ts`, a full port of the budget card's count (scope,
+  ring-fenced events, reimbursements incl. split spread, emergency use, period start), held equal to
+  `derive().weeklySpent` by `src/lib/__tests__/budget-alert-parity.test.ts`. **Change the app's budget
+  rules → change budget-spend.ts.** Users: `push-budget-alert` (local date sent by the app),
+  `push-evening-recap` (budget remaining), `push-morning-alerts` (budget status), `push-weekly-summary`
+  (the week that ended yesterday, by `weekly_start_day`), `push-financial-coach` (week pace, by
+  `weekly_start_day`). The batch four load rows with `_shared/budget-inputs.ts` (paged past 1,000).
+  Their spending reports (today's spend, category spikes) keep full amounts, like the app.
 - Client state: `setEmergencyUse` patches the row's `emergency_use` from `applied_use`;
   `refreshEmergencyFund(id?)` re-reads it for the edited row and every loaded row with a use.
 

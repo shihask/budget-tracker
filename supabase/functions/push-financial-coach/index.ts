@@ -2,6 +2,8 @@
 // Sends proactive financial coaching notifications: budget pace, category spikes, good progress.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
+import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
+import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,11 +29,9 @@ Deno.serve(async (req) => {
     const lastMonthSameDayDate = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate())
     const lastMonthSameDay = lastMonthSameDayDate.toISOString().slice(0, 10)
 
-    // Week start (Monday)
-    const weekDay = now.getDay() || 7
-    const weekStart = new Date(now)
-    weekStart.setDate(now.getDate() - weekDay + 1)
-    const weekStartStr = weekStart.toISOString().slice(0, 10)
+    // The user's budget week (weekly_start_day), as in the app. Runs at 03:30 UTC,
+    // so the UTC date is the IST date.
+    const weekFrom = (s: any) => periodStart(todayStr, { budget_period: 'weekly', weekly_start_day: s?.weekly_start_day })
 
     const { data: subs } = await supabase
       .from('push_subscriptions')
@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('settings')
-      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget')
+      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget, weekly_start_day, weekly_budget_scope')
       .in('user_id', userIds)
 
     const enabledUsers = (settings ?? []).filter((s: any) => s.notifications_enabled && s.notify_weekly_summary !== false)
@@ -57,7 +57,7 @@ Deno.serve(async (req) => {
 
     const { data: txns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, category_id, transaction_type, emergency_use')
+      .select('user_id, amount, transaction_date, category_id, transaction_type')
       .in('user_id', enabledIds)
       .eq('transaction_type', 'expense')
       .gte('transaction_date', lastMonthStart)
@@ -67,6 +67,11 @@ Deno.serve(async (req) => {
       .from('categories')
       .select('id, name, user_id')
       .in('user_id', enabledIds)
+
+    // Budget pace counts exactly what the app's budget card counts
+    // (../_shared/budget-spend.ts). Month-vs-month spikes keep full amounts.
+    const froms = new Map(enabledUsers.map((s: any) => [s.user_id, weekFrom(s)]))
+    const budgetInputs = await loadBudgetInputs(supabase, enabledIds, [...froms.values()].sort()[0])
 
     let totalSent = 0
 
@@ -82,14 +87,13 @@ Deno.serve(async (req) => {
         const lastMonthTxns = userTxns.filter(t =>
           t.transaction_date >= lastMonthStart && t.transaction_date <= lastMonthSameDay
         )
-        const weekTxns = userTxns.filter(t => t.transaction_date >= weekStartStr)
 
         const thisMonthSpend = thisMonthTxns.reduce((s: number, t: any) => s + t.amount, 0)
         const lastMonthSpend = lastMonthTxns.reduce((s: number, t: any) => s + t.amount, 0)
-        // Emergency-funded spend is kept out of the budget pace, as in the app's
-        // budgetSpend() (src/lib/reimbursements.ts). Month-vs-month spikes keep full amounts.
-        const weeklySpend = weekTxns.reduce((s: number, t: any) =>
-          s + Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0)), 0)
+        const from = froms.get(s.user_id)!
+        const weeklySpend = budgetSpent({ ...budgetInputs.get(s.user_id)!, settings: s, today: todayStr, from })
+        // Day of the user's week, 1–7.
+        const weekDay = Math.round((Date.parse(todayStr) - Date.parse(from)) / 86_400_000) + 1
 
         const budget = s.weekly_budget ?? 5000
         const weekPct = budget > 0 ? (weeklySpend / budget) * 100 : 0

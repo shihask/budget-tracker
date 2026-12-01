@@ -1,7 +1,9 @@
 // Server-side copy of the Spending Budget's "spent this period" — what the app's
-// derive().weeklySpent counts. Pure (no Deno / Supabase), so vitest imports it
-// and checks it against the client on the same rows
-// (src/lib/__tests__/budget-alert-parity.test.ts).
+// derive().weeklySpent counts. Shared by every push function that compares spend
+// with weekly_budget (budget-alert, evening-recap, morning-alerts, weekly-summary,
+// financial-coach). Pure (no Deno / Supabase), so vitest imports it and checks it
+// against the client on the same rows (src/lib/__tests__/budget-alert-parity.test.ts).
+// Rows come from ./budget-inputs.ts.
 //
 // Mirrors, and must change with:
 //   * makeScopeFilter / isSystemTx / budgetPeriodStart   src/lib/data.ts
@@ -95,9 +97,14 @@ export function budgetSpent(input: {
   ringFencedEventIds: Set<string>
   settings: BudgetSettings
   today: string
+  /** Override the window (e.g. last week for the weekly summary). Default: the
+   *  current budget period, from periodStart(today), with no upper bound. */
+  from?: string
+  /** Inclusive upper bound; only with an explicit window. */
+  to?: string
 }): number {
   const { rows, categoryGroups, ringFencedEventIds, settings } = input
-  const start = periodStart(input.today, settings)
+  const start = input.from ?? periodStart(input.today, settings)
   const scope = settings.weekly_budget_scope
   const groups = scope?.groups ?? []
   const categoryIds = scope?.categoryIds ?? []
@@ -122,8 +129,9 @@ export function budgetSpent(input: {
   let spent = 0
   for (const t of rows) {
     if (t.reimbursement_for) continue
-    // No upper bound, like the app: a future-dated expense already counts.
+    // No upper bound by default, like the app: a future-dated expense already counts.
     if (t.transaction_date < start) continue
+    if (input.to && t.transaction_date > input.to) continue
     if (!inScope(t)) continue
     const r = recovered.get(t.id)
     const net = r ? Math.max(0, round2(Number(t.amount) - r)) : Number(t.amount)

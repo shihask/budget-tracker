@@ -2,6 +2,8 @@
 // Sends a personalised daily spending recap to each subscribed user.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
+import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
+import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -38,7 +40,7 @@ Deno.serve(async (req) => {
     // Check notification preferences
     const { data: allSettings } = await supabase
       .from('settings')
-      .select('user_id, notifications_enabled, notify_evening_recap, weekly_budget, budget_period')
+      .select('user_id, notifications_enabled, notify_evening_recap, weekly_budget, budget_period, weekly_start_day, monthly_start_date, weekly_budget_scope')
       .in('user_id', userIds)
 
     const settingsMap = new Map((allSettings ?? []).map((s: any) => [s.user_id, s]))
@@ -66,30 +68,15 @@ Deno.serve(async (req) => {
 
     const catMap = new Map((allCategories ?? []).map((c: any) => [c.id, c.name]))
 
-    // Compute period spend for budget remaining
-    const now = new Date()
-    function getPeriodStart(uid: string): string {
-      const s = settingsMap.get(uid)
-      const p = s?.budget_period ?? 'weekly'
-      if (p === 'daily') return today
-      if (p === 'monthly') return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
-      const day = now.getDay()
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1)
-      return new Date(now.getFullYear(), now.getMonth(), diff).toISOString().slice(0, 10)
-    }
+    // "Budget remaining" counts exactly what the app's budget card counts — scope,
+    // ring-fenced events, reimbursements, emergency use, period start
+    // (../_shared/budget-spend.ts). Runs at 15:30 UTC, so the UTC date is the IST date.
+    const starts = new Map(enabledUserIds.map(uid => [uid, periodStart(today, settingsMap.get(uid) ?? {})]))
+    const budgetInputs = await loadBudgetInputs(supabase, enabledUserIds, [...starts.values()].sort()[0])
 
-    // Fetch period expenses for budget context
-    const weekStart = new Date(now)
-    const weekDay = now.getDay()
-    weekStart.setDate(now.getDate() - weekDay + (weekDay === 0 ? -6 : 1))
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
-
-    const { data: periodTxns } = await supabase
-      .from('transactions')
-      .select('id, user_id, amount, transaction_date, transaction_type, emergency_use')
-      .in('user_id', enabledUserIds)
-      .eq('transaction_type', 'expense')
-      .gte('transaction_date', monthStart)
+    // Today's "Spent" line and top categories (spending, not the budget) net
+    // reimbursements recorded this month.
+    const monthStart = today.slice(0, 8) + '01'
 
     // Reimbursements recorded this month, so the totals below report what the
     // user actually spent rather than the gross they were partly paid back for.
@@ -107,10 +94,6 @@ Deno.serve(async (req) => {
       recoveredByExpense.set(r.reimbursement_for, (recoveredByExpense.get(r.reimbursement_for) ?? 0) + r.amount)
     }
     const net = (t: any) => Math.max(0, t.amount - (recoveredByExpense.get(t.id) ?? 0))
-    // Emergency-funded spend is kept out of the budget, as in the app's budgetSpend()
-    // (src/lib/reimbursements.ts); emergency_use is maintained by the database.
-    // Only the budget figure uses it; today's "Spent" line reports full spending.
-    const budgetNet = (t: any) => Math.max(0, net(t) - Number(t.emergency_use ?? 0))
 
     let totalSent = 0
 
@@ -137,10 +120,8 @@ Deno.serve(async (req) => {
 
       // Budget remaining
       const budget = settings?.weekly_budget ?? 5000
-      const periodStart = getPeriodStart(uid)
-      const periodSpend = (periodTxns ?? [])
-        .filter((t: any) => t.user_id === uid && t.transaction_date >= periodStart)
-        .reduce((s: number, t: any) => s + budgetNet(t), 0)
+      const inputs = budgetInputs.get(uid)!
+      const periodSpend = budgetSpent({ ...inputs, settings: settings ?? {}, today, from: starts.get(uid) })
       const remaining = Math.max(0, budget - periodSpend)
       const periodLabel = (settings?.budget_period ?? 'weekly') === 'daily' ? 'today' :
         (settings?.budget_period ?? 'weekly') === 'monthly' ? 'this month' : 'this week'

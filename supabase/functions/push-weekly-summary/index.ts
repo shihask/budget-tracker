@@ -2,6 +2,8 @@
 // Sends a personalised weekly Mint summary to each subscribed user.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
+import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
+import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,12 +21,12 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     )
 
-    // Last 7 days window
+    // "Last week" = the user's budget week (weekly_start_day) that ended
+    // yesterday. Runs at 03:30 UTC, so the UTC date is the IST date.
     const now = new Date()
-    const weekAgo = new Date(now)
-    weekAgo.setDate(weekAgo.getDate() - 7)
-    const from = weekAgo.toISOString().slice(0, 10)
-    const to = now.toISOString().slice(0, 10)
+    const today = now.toISOString().slice(0, 10)
+    const yesterday = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
+    const weekFrom = (s: any) => periodStart(yesterday, { budget_period: 'weekly', weekly_start_day: s?.weekly_start_day })
 
     const { data: subs } = await supabase
       .from('push_subscriptions')
@@ -38,7 +40,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('settings')
-      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget')
+      .select('user_id, notifications_enabled, notify_weekly_summary, weekly_budget, weekly_start_day, weekly_budget_scope')
       .in('user_id', allUserIds)
 
     const enabledSettings = (settings ?? []).filter((s: any) => s.notifications_enabled && s.notify_weekly_summary !== false)
@@ -48,31 +50,36 @@ Deno.serve(async (req) => {
 
     const enabledUserIds = enabledSettings.map((s: any) => s.user_id)
 
-    // Fetch expense transactions for the week
+    const froms = new Map(enabledSettings.map((s: any) => [s.user_id, weekFrom(s)]))
+    const earliest = [...froms.values()].sort()[0]
+
+    // Days tracked: any expense or commitment row in the user's week.
     const { data: txns } = await supabase
       .from('transactions')
-      .select('user_id, amount, transaction_date, transaction_type, emergency_use')
+      .select('user_id, transaction_date')
       .in('user_id', enabledUserIds)
       .in('transaction_type', ['expense', 'commitment'])
-      .gte('transaction_date', from)
-      .lte('transaction_date', to)
-
-    const spendByUser: Record<string, { total: number; days: Set<string> }> = {}
+      .gte('transaction_date', earliest)
+      .lte('transaction_date', yesterday)
+    const daysByUser = new Map<string, Set<string>>()
     for (const t of txns ?? []) {
-      if (!spendByUser[t.user_id]) spendByUser[t.user_id] = { total: 0, days: new Set() }
-      // Every message here pairs the total with % of budget, so it is budget spend:
-      // emergency-funded spend left out, as in the app's budgetSpend().
-      spendByUser[t.user_id].total += Math.max(0, Number(t.amount) - Number(t.emergency_use ?? 0))
-      spendByUser[t.user_id].days.add(t.transaction_date)
+      if (t.transaction_date < (froms.get(t.user_id) ?? earliest)) continue
+      if (!daysByUser.has(t.user_id)) daysByUser.set(t.user_id, new Set())
+      daysByUser.get(t.user_id)!.add(t.transaction_date)
     }
+
+    // Spent: every message pairs it with % of budget, so it counts exactly what
+    // the app's budget card counts (../_shared/budget-spend.ts), over that week.
+    const budgetInputs = await loadBudgetInputs(supabase, enabledUserIds, earliest)
 
     let totalSent = 0
 
     await Promise.allSettled(
       enabledSettings.map(async (s: any) => {
-        const spend = spendByUser[s.user_id]
-        const daysTracked = spend?.days.size ?? 0
-        const totalSpent = spend?.total ?? 0
+        const daysTracked = daysByUser.get(s.user_id)?.size ?? 0
+        const totalSpent = Math.round(budgetSpent({
+          ...budgetInputs.get(s.user_id)!, settings: s, today, from: froms.get(s.user_id), to: yesterday,
+        }))
         const budget = s.weekly_budget ?? 5000
         const pct = budget > 0 ? Math.round((totalSpent / budget) * 100) : 0
 

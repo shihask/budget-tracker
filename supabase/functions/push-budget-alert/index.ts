@@ -1,9 +1,9 @@
 // Called from the frontend when a transaction pushes weekly spend past 90%.
 // Verifies the user's JWT, does an authoritative spend check, then sends.
 // The check counts exactly what the app's budget card counts (scope, ring-fenced
-// life events, reimbursements, emergency use) — see ./spend.ts.
+// life events, reimbursements, emergency use) — see ../_shared/budget-spend.ts.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { budgetSpent, periodStart, type SpendRow } from './spend.ts'
+import { budgetSpent, periodStart, type SpendRow } from '../_shared/budget-spend.ts'
 // @ts-ignore
 import webpush from 'npm:web-push'
 

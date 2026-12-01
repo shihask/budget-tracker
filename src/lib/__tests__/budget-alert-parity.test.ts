@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { derive, budgetPeriodStart } from '@/lib/data'
 import { iso, TODAY, addDays } from '@/lib/utils'
 import type { AppState, Category, Group, LifeEvent, Settings, Transaction, WeeklyBudgetScope } from '@/types'
-import { budgetSpent, periodStart } from '../../../supabase/functions/push-budget-alert/spend.ts'
+import { budgetSpent, periodStart } from '../../../supabase/functions/_shared/budget-spend.ts'
 
 /** push-budget-alert's server-side spend check must count exactly what the
  *  app's budget card counts (derive().weeklySpent): scope, ring-fenced life
