@@ -35,6 +35,7 @@ PWA, mobile-first, single-column layout (max ~720px on desktop)
 | `autopilot_enabled` | boolean | false | AI categorization, opt-in |
 | `dashboard_sections` | json\|null | null | Section order/visibility |
 | `track_savings` | boolean | false | Savings & Investments tracker, opt-in |
+| `emergency_target_months` | number | 3 | Emergency Fund target: 3 / 6 / 12 months of essentials (`docs/claude/emergency-fund.md`) |
 | `affordability_snapshot_date` | string\|null | null | Internal — written by `AffordabilityChecker`, not user-facing, no SettingsPage UI |
 | `affordability_snapshot_daily_lifestyle` | number\|null | null | Internal — see above |
 | `affordability_snapshot_bills_total` | number\|null | null | Internal — see above |
@@ -986,6 +987,11 @@ NavMenu row is hidden. **Turn it on only after the migration is applied** (`supa
 - Invite tokens: only sha256 stored; raw token returned once; single-use; 7 days; one pending per household.
 - `household_members.user_id` is the only `auth.users` reference (`ON DELETE SET NULL`); every household FK
   is RESTRICT and nothing deletes members or households — account deletion can't cascade into shared history.
+
+## Emergency Fund
+Ledger, "Paid from emergency fund", target/coverage, backing check and rebuild nudge. Read
+`docs/claude/emergency-fund.md` before changing the reserve, its page, or anything that deletes / edits
+expenses in bulk. Only the two RPCs and the restore triggers write `settings.emergency_fund`.
 
 ## Git conventions
 - Commit directly to `main` — no feature branches
