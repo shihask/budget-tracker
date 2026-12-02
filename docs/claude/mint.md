@@ -1,0 +1,78 @@
+# Mint (CFO answers, find)
+
+Moved verbatim from CLAUDE.md (2026-11-26). Read before changing this area.
+
+## Mint CFO answers (v1.75)
+Eight core money questions get a **deterministic card** instead of free-form prose. Code owns
+every number and the decision; the AI only adds a ≤ 3-sentence insight underneath.
+
+| File | Purpose |
+|---|---|
+| `src/lib/cfo-snapshot.ts` | `buildCfoSnapshot`, `obligationTier`, `billRunway`, `pickDecision`, `affordVerdict`, `buildMonthStory`, `equationFacts` |
+| `src/lib/cfo-intent.ts` | `classifyCfoIntent` — status, gap, liquid, balances, upcoming, free, weekly, afford, changed. Advice/plan/"why"/story questions return `null` and keep the free-form path |
+| `src/lib/cfo-history.ts` | "What changed" — per-device localStorage `mp_cfo_snapshots_<uid>` |
+| `src/components/mint/CfoCard.tsx` | The card (+ `cfoCardText.ts` for `CfoCardData` / `cfoHeadline`) |
+
+### Mint's equation is not `d.realFreeMoney`
+```
+Free Money    = Liquid − Emergency − Mandatory bills due before next income
+Funding Gap   = max(0, −Free Money)
+After savings = Free Money − Flexible savings due before next income
+```
+`d.realFreeMoney` (forecast low point) still drives the dashboard, challenge, safe-daily and
+notifications — **unchanged, by decision**. Mint used to send it as a bare `FreeMoney:₹-109123`,
+which the model read as "spending ₹1,09,123 a week". Mint now reads the forecast only for its
+dated events, plus `postIncomeRisk` (the low point falls after income and below after-savings).
+Before income the two agree; `afterSavings` equals the forecast balance on the eve of income.
+
+- **`obligationTier` is the only home of the mandatory/flexible rule.** card → card; commitment,
+  borrowing, **prized** chit → fixed; saving (SIP/gold/RD/unprized chit) and planned → flexible.
+  Flexible items never enter Free Money, the bill runway or the decision.
+- **Bill runway** walks mandatory bills in due order from `liquid − emergency`; it deliberately
+  ignores day-to-day spend, and the UI always says so ("Bill runway", never "Cash runway").
+- **Today's Decision** is never AI: earliest due mandatory bill, ties card → borrowing →
+  commitment → prized chit. The insight prompt receives it and must support, not replace, it.
+- **This month's story** states facts, never causes — code can't know a loan *funded* a fee.
+- Affordability cushion = `max(₹2,000, 10% of free money)`.
+- "What changed": baseline = newest check ≥ 6 h old; a burst of checks within 6 h collapses into
+  one, so quick repeats can't evict yesterday's baseline. Per device in v1, and labelled so.
+- Local-only intents (liquid, balances, changed, afford-without-amount) make **no AI request**.
+  Insight intents send `[CFO-INSIGHT:<kind>]` + compact facts; the Edge Function switches to
+  "CFO INSIGHT MODE" on that marker. Keep the marker string in sync on both sides.
+- No budget % above 100 anywhere Mint speaks: `budgetStatus()` says "₹X over".
+- **Balance on a date** ("how much on 5 Dec", Manglish "next month ee date … ethra undavum"; a bare
+  "5 December" right after such an answer asks again) is a local `balanceOn` card, no AI. It reads
+  `buildDisplayedForecast` (`features/forecast/lib/forecastOnDate.ts`) — the Cash Flow Forecast
+  page's own options (`FORECAST_PAGE_OPTIONS`) and Planned/Lifestyle mode — so Mint and the page
+  can't disagree. Past the horizon it says so, never extrapolates. The chat context's forecast block
+  reads the same forecast (every named event, end-of-week balances); it used to be the default
+  forecast cut to 8 events, and the model guessed dates past the 8th.
+- **Scope:** the chat system prompt opens with a SCOPE rule — personal finance and MoneyPlant
+  only; anything else gets one fixed decline line. It is prompt-only (no client keyword filter,
+  which would block real money questions), and it is shared by all six `mode: 'chat'` features.
+
+## Mint find — locating a specific transaction (v1.78)
+"When did I pay the plumber?", "find swiggy in August", "find 450" are answered by **code, with
+no AI request**: parse → search → rank → `FindResultCard`. The AI never sees the rows; a later AI
+turn gets only `findSummary`'s one line. Edit/delete ("change fuel 500 to 300", "delete tea 20")
+locate their row with the same finder, and ask "which one?" when several tie at the top.
+
+| File | Purpose |
+|---|---|
+| `src/lib/mint-find.ts` | `classifyFindIntent`, `parseFindQuery`, `rankFindMatches`, `executeFind`, count contract |
+| `src/lib/mintActions/period.ts` | `parsePeriod` — shared with export; **local** dates (`localIso`), never `toISOString()` |
+| `src/components/mint/FindResultCard.tsx` | The card; tap a row → edit, "View all" → Transactions prefilled (`initialFilters`) |
+
+- **One definition of a filter.** Date/account/category/amount/system rows live only in
+  `filterAndSortTransactions`; `rankFindMatches` does text + ranking only. Don't add a
+  structured check to it.
+- **One database word.** `filters.search` is the longest non-stopword token (`FIND_STOPWORDS`
+  holds generic money words too — `%payment%` would drag in the ledger). Other words are searched
+  only when no row contains every word (`WIDEN_MAX_TOKENS`); that's provable, since such a row
+  would contain the first word.
+- **Amount** is money-equal to the paisa via `amountBounds` — the same `[lo, hi)` on the client
+  filter and in `searchTransactions`. It's a real `TransactionFilterState` field.
+- **Count contract:** `complete` = exact, `truncated` = lower bound ("5,000+"), `local` =
+  offline/failed, loaded window only. "View all N" names N only for one strict word.
+- A category name also reads as a word ("find tea" when tea is logged under Food): the
+  `alternate` query runs when the category reading finds nothing.
