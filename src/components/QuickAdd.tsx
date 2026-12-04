@@ -658,13 +658,28 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setSuggestedMasterId(id)
       setMasterOffer(null)
     }
+    // A merchant an earlier parse set belonged to the earlier text: once the text
+    // names a different (or no) merchant, it goes — "tea at ul cyberpark" then
+    // "tea at ticofi" must not leave UL Cyberpark set, which would also hide the
+    // offer for Ticofi. The user's own pick is never cleared.
+    const clearAuto = () => {
+      // Captured now: the updater runs later, after the ref is reset below.
+      const auto = autoMasterRef.current
+      if (!auto) return
+      setMasterId(prev => (prev === auto ? '' : prev))
+      autoMasterRef.current = null
+      setSuggestedMasterId(null)
+    }
     // merchantName is for the preview row: what was set or offered. Null when the
     // user's own pick stands, so the row never names a merchant that won't be saved.
     const userPicked = !!masterId && masterId !== autoMasterRef.current
     if (merchant) {
       const hit = matchMasterByName(state.masters, merchant)
       if (hit) setAuto(hit.id)
-      else if (!userPicked) setMasterOffer(normalizeMasterName(merchant))
+      else {
+        clearAuto()
+        if (!userPicked) setMasterOffer(normalizeMasterName(merchant))
+      }
       return { description, merchantName: userPicked ? null : hit?.name ?? normalizeMasterName(merchant) }
     }
     const mentioned = findMasterMentioned(state.masters, text)
@@ -672,6 +687,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setAuto(mentioned.id)
       return { description: stripMerchantMention(description, mentioned.name), merchantName: userPicked ? null : mentioned.name }
     }
+    clearAuto()
     setMasterOffer(null)
     return { description, merchantName: null }
   }
