@@ -236,7 +236,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const [quickAmount, setQuickAmount] = useState('')
   const [quickAccountId, setQuickAccountId] = useState('')
   const [smartInput, setSmartInput] = useState('')
-  const [smartParsed, setSmartParsed] = useState<{ description: string; amount: number | null; accountName: string | null; categoryName: string | null } | null>(null)
+  const [smartParsed, setSmartParsed] = useState<{ description: string; amount: number | null; accountName: string | null; categoryName: string | null; merchantName: string | null } | null>(null)
   const smartInputRef = useRef<HTMLInputElement | null>(null)
   const receiptFieldRef = useRef<ReceiptFieldHandle | null>(null)
   const initialCategoryIdRef = useRef('')
@@ -541,7 +541,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
         ...(state.credit_cards || []).map(cc => ({ id: cc.id, name: cc.name })),
       ]
       const parsed = parseSmartInput(smartInput.trim(), allAccs, cats)
-      const description = applyMerchantFromParse(smartInput.trim(), parsed.merchant, parsed.description)
+      const { description, merchantName } = applyMerchantFromParse(smartInput.trim(), parsed.merchant, parsed.description)
       if (description) setValue('description', description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
       // The preview row names only what was actually filled in.
@@ -551,6 +551,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
       setSmartParsed({
         description,
+        merchantName,
         amount: parsed.amount,
         accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
         categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
@@ -579,7 +580,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       aiJustParsed.current = true
       setCatSuggestions([])
       setAiSuggestion(null)
-      const description = applyMerchantFromParse(text, result.merchant, result.description ?? '')
+      const { description, merchantName } = applyMerchantFromParse(text, result.merchant, result.description ?? '')
       if (description) setValue('description', description, { shouldValidate: true })
       if (result.amount !== null) setValue('amount', result.amount, { shouldValidate: true })
       // A hand-picked account / category stays; the preview names only what was filled.
@@ -589,6 +590,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       if (cat) setValue('category_id', cat.id, { shouldValidate: true })
       setSmartParsed({
         description,
+        merchantName,
         amount: result.amount ?? null,
         accountName: acc ? (result.account ?? null) : null,
         categoryName: cat ? (result.category ?? null) : null,
@@ -598,13 +600,14 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       const parsed = parseSmartInput(text, allAccs, cats)
       const accountId = accountTouchedRef.current ? null : parsed.accountId
       const categoryId = categoryTouchedRef.current ? null : parsed.categoryId
-      const description = applyMerchantFromParse(text, parsed.merchant, parsed.description)
+      const { description, merchantName } = applyMerchantFromParse(text, parsed.merchant, parsed.description)
       if (description) setValue('description', description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
       if (accountId) setValue('from_account_id', accountId, { shouldValidate: true })
       if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
       setSmartParsed({
         description,
+        merchantName,
         amount: parsed.amount,
         accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
         categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
@@ -645,7 +648,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
    *
    *  A merchant the user picked by hand is never replaced. One this function set
    *  itself may be: the local parse re-runs as the user keeps typing. */
-  const applyMerchantFromParse = (text: string, merchant: string | null, description: string): string => {
+  const applyMerchantFromParse = (text: string, merchant: string | null, description: string): { description: string; merchantName: string | null } => {
     const setAuto = (id: string) => {
       setMasterId(prev => {
         if (prev && prev !== autoMasterRef.current) return prev
@@ -655,20 +658,22 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setSuggestedMasterId(id)
       setMasterOffer(null)
     }
+    // merchantName is for the preview row: what was set or offered. Null when the
+    // user's own pick stands, so the row never names a merchant that won't be saved.
     const userPicked = !!masterId && masterId !== autoMasterRef.current
     if (merchant) {
       const hit = matchMasterByName(state.masters, merchant)
       if (hit) setAuto(hit.id)
       else if (!userPicked) setMasterOffer(normalizeMasterName(merchant))
-      return description
+      return { description, merchantName: userPicked ? null : hit?.name ?? normalizeMasterName(merchant) }
     }
     const mentioned = findMasterMentioned(state.masters, text)
     if (mentioned) {
       setAuto(mentioned.id)
-      return stripMerchantMention(description, mentioned.name)
+      return { description: stripMerchantMention(description, mentioned.name), merchantName: userPicked ? null : mentioned.name }
     }
     setMasterOffer(null)
-    return description
+    return { description, merchantName: null }
   }
 
   const applyExtractionToForm = (result: AIReceiptExtraction, explicit = false) => {
@@ -1361,6 +1366,11 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 {smartParsed.amount !== null && (
                   <span style={{ background: c.surface2, color: c.ink, borderRadius: 999, padding: '3px 10px', font: '700 12px Plus Jakarta Sans' }}>
                     ₹{smartParsed.amount}
+                  </span>
+                )}
+                {smartParsed.merchantName && (
+                  <span style={{ background: c.surface2, color: c.sub, borderRadius: 999, padding: '3px 10px', font: '600 12px Plus Jakarta Sans' }}>
+                    at {smartParsed.merchantName}
                   </span>
                 )}
                 {smartParsed.categoryName && (
