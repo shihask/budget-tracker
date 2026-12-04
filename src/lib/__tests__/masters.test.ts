@@ -475,7 +475,7 @@ describe('masters across a whole lend-and-repay cycle', () => {
 })
 
 // ── Smart input merchant split (Quick Add) ──────────────────────────────────
-import { splitMerchantPhrase, stripMerchantMention, tidyMerchantName } from '@/lib/masters'
+import { splitMerchantPhrase, stripMerchantMention, tidyMerchantName, findMasterMentioned } from '@/lib/masters'
 
 describe('splitMerchantPhrase', () => {
   const split = (s: string) => {
@@ -514,5 +514,31 @@ describe('stripMerchantMention', () => {
   it('only whole words, and never empties the description', () => {
     expect(stripMerchantMention('rahulraj lunch', 'Rahul')).toBe('rahulraj lunch')
     expect(stripMerchantMention('Lulu', 'Lulu')).toBe('Lulu')
+  })
+})
+
+describe('spacing-insensitive merchant matching (UL Cyberpark = UL Cyber Park)', () => {
+  const mk = (id: string, name: string, type: MasterType = MASTER_TYPES.MERCHANT) =>
+    ({ id, name, display_name: name, type, category_id: null, phone: null, photo_url: null, notes: null }) as Master
+  const saved = [mk('ul', 'UL Cyberpark'), mk('dm', 'D-Mart'), mk('daya', 'Daya', MASTER_TYPES.PERSON)]
+
+  it('matchMasterByName ignores spacing and punctuation, never letters', () => {
+    expect(matchMasterByName(saved, 'UL Cyber Park')?.id).toBe('ul')
+    expect(matchMasterByName(saved, 'DMart')?.id).toBe('dm')
+    expect(matchMasterByName(saved, 'UL Cyber Parks')).toBeNull()
+    expect(matchMasterByName(saved, 'Daya Discount Hyper Pharma')).toBeNull()
+  })
+  it('an exact name still wins over a spacing variant', () => {
+    const both = [mk('a', 'UL Cyberpark'), mk('b', 'UL Cyber Park')]
+    expect(matchMasterByName(both, 'UL Cyber Park')?.id).toBe('b')
+  })
+  it('findMasterMentioned finds a spacing variant as whole words', () => {
+    expect(findMasterMentioned(saved, 'tea ul cyber park')?.id).toBe('ul')
+    expect(findMasterMentioned(saved, 'tea ul cyberpark')?.id).toBe('ul')
+    expect(findMasterMentioned(saved, 'tea ulcyberparkx')).toBeNull()
+  })
+  it('stripMerchantMention removes a spacing variant', () => {
+    expect(stripMerchantMention('tea ul cyber park', 'UL Cyberpark')).toBe('tea')
+    expect(stripMerchantMention('tea at ul cyberpark today', 'UL Cyber Park')).toBe('tea today')
   })
 })

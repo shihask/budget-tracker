@@ -73,6 +73,7 @@ How it behaves around the user:
 - A set merchant shows as the "At X ×" pill under the description.
 - When More options is collapsed, the add-offer is also shown there.
 - Receipts keep `applyMasterFromName`, since a receipt's description *is* its merchant.
+- **Name matching ignores case, spacing and punctuation** (`compactMasterName`): "UL Cyberpark" and "UL Cyber Park" are the same merchant, but every letter must still match. Without this, the AI's spacing produced near-duplicate merchants. It applies to `matchMasterByName` (smart input, receipts and Mint chat), `findMasterMentioned` and `stripMerchantMention`. `findDuplicateMaster`, the Add-master form check, is still exact.
 
 ## Hand-picked fields win
 `categoryTouchedRef` and `accountTouchedRef` are set by a manual pick (CategorySelect, the account select, a `defaultAccountId` or reimbursement preset).

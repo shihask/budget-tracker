@@ -84,34 +84,66 @@ export function findDuplicateMaster(
  *  called "Daya", quietly attributing spending to the wrong entity. Missing a
  *  match just leaves the field empty, which the user can see and fix.
  *
+ *  "Exact" ignores spacing and punctuation, though (compactMasterName): the same
+ *  shop is written "UL Cyberpark" and "UL Cyber Park", "DMart" and "D-Mart", and
+ *  missing that offers to create a duplicate. Every letter and digit must still
+ *  match, in order — "Daya" still never matches "Daya Discount Hyper Pharma".
+ *
  *  Searches BOTH types — a receipt can name a merchant, but money handed to a
  *  person shows their name just the same. Merchants win ties because a receipt
  *  naming both is far more likely to mean the shop. */
 export function matchMasterByName(masters: Master[], name: string | null | undefined): Master | null {
   if (!name) return null
-  return findDuplicateMaster(masters, name, MASTER_TYPES.MERCHANT)
+  const exact = findDuplicateMaster(masters, name, MASTER_TYPES.MERCHANT)
     ?? findDuplicateMaster(masters, name, MASTER_TYPES.PERSON)
+  if (exact) return exact
+  const key = compactMasterName(name)
+  if (key.length < MENTION_MIN_CHARS) return null
+  const hits = masters.filter(m => compactMasterName(m.name) === key)
+  return hits.find(m => m.type === MASTER_TYPES.MERCHANT) ?? hits[0] ?? null
 }
 
-/** A master the user's own description names as whole words — "Lulu groceries"
- *  → Lulu. Used only to OFFER a tag (Smart Quick Add), never to set one.
+/** A name with case, spacing and punctuation gone: "UL Cyber-Park" → "ulcyberpark". */
+export const compactMasterName = (s: string): string =>
+  normalizeMasterName(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+/** Names shorter than this (compacted) are never matched inside free text —
+ *  "BP" or "KK" would hit far too much. */
+const MENTION_MIN_CHARS = 3
+
+/** Where a master's name sits in a run of words: the first window of whole words
+ *  whose compacted text equals the compacted name ("ul cyberpark" ↔ UL Cyber Park). */
+function findNameWindow(words: string[], key: string): [number, number] | null {
+  const compact = words.map(w => compactMasterName(w))
+  for (let i = 0; i < compact.length; i++) {
+    if (!compact[i]) continue // a lone "-" or "&" can't start a name
+    let joined = ''
+    for (let j = i; j < compact.length; j++) {
+      joined += compact[j]
+      if (joined === key) return [i, j]
+      if (joined.length >= key.length || !key.startsWith(joined)) break
+    }
+  }
+  return null
+}
+
+/** A master the user's own words name — "Lulu groceries" → Lulu,
+ *  "tea ul cyberpark" → UL Cyber Park.
  *
  *  Conservative on purpose (a wrong tag is worse than none, see matchMasterByName):
- *  case-insensitive whole-word match only, names under 3 characters ignored, and
- *  a name contained in another matched name yields to it ("Lulu" inside
- *  "Lulu Mart"). Two unrelated masters named → ambiguous → null. */
+ *  whole words only, compared without case, spacing or punctuation; names under
+ *  3 characters ignored; a name contained in another matched name yields to it
+ *  ("Lulu" inside "Lulu Mart"). Two unrelated masters named → ambiguous → null. */
 export function findMasterMentioned(masters: Master[], text: string | null | undefined): Master | null {
-  const hay = normalizeMasterName(text ?? '').toLowerCase()
-  if (!hay) return null
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const words = normalizeMasterName(text ?? '').split(' ').filter(Boolean)
+  if (words.length === 0) return null
   const hits = masters.filter(m => {
-    const name = normalizeMasterName(m.name).toLowerCase()
-    if (name.length < 3) return false
-    return new RegExp(`(^|[^\\p{L}\\p{N}])${escape(name)}($|[^\\p{L}\\p{N}])`, 'u').test(hay)
+    const key = compactMasterName(m.name)
+    return key.length >= MENTION_MIN_CHARS && findNameWindow(words, key) !== null
   })
-  const names = hits.map(m => normalizeMasterName(m.name).toLowerCase())
-  const outermost = hits.filter((_, i) => !names.some((other, j) => j !== i && other !== names[i] && other.includes(names[i])))
-  const distinct = new Set(outermost.map(m => normalizeMasterName(m.name).toLowerCase()))
+  const keys = hits.map(m => compactMasterName(m.name))
+  const outermost = hits.filter((_, i) => !keys.some((other, j) => j !== i && other !== keys[i] && other.includes(keys[i])))
+  const distinct = new Set(outermost.map(m => compactMasterName(m.name)))
   if (distinct.size !== 1) return null
   // Same name as both a merchant and a person: the merchant, as matchMasterByName does.
   return outermost.find(m => m.type === MASTER_TYPES.MERCHANT) ?? outermost[0]
@@ -155,9 +187,12 @@ export function splitMerchantPhrase(tokens: string[]): { descTokens: string[]; m
  *  cyber park" + UL Cyber Park → "evening tea" — along with a marker left
  *  dangling before it. Returns the input unchanged if nothing would remain. */
 export function stripMerchantMention(description: string, name: string): string {
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`(^|\\s)(?:(?:at|from)\\s+|@)?${escape(normalizeMasterName(name))}(?=$|[^\\p{L}\\p{N}])`, 'iu')
-  const out = normalizeMasterName(description.replace(re, ' '))
+  const words = normalizeMasterName(description).split(' ').filter(Boolean)
+  const at = findNameWindow(words, compactMasterName(name))
+  if (!at) return description
+  let [from] = at
+  if (from > 0 && ['at', 'from'].includes(words[from - 1].toLowerCase())) from--
+  const out = [...words.slice(0, from), ...words.slice(at[1] + 1)].join(' ')
   return out || description
 }
 
