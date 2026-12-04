@@ -10,6 +10,8 @@ Moved verbatim from CLAUDE.md (2026-11-26). Read before changing this area.
 
 Uses `catsRef` (not `cats` state) inside the effect to avoid re-triggering when a new category is added.
 
+None of the tiers run once the user has picked a category by hand (`categoryTouchedRef`), and the AI parse does not replace a picked account either. See `docs/claude/quick-add-suggestions.md`.
+
 ## AI Edge Function
 - File: `supabase/functions/ai-categorize/index.ts`
 - Models: `MODEL_TEXT_LARGE` (`openai/gpt-oss-120b`, chat), `MODEL_TEXT_SMALL` (`openai/gpt-oss-20b`), `MODEL_VISION` (`qwen/qwen3.6-27b`, Preview tier). All reasoning models — `reasoning_effort: 'low'` and generous `max_tokens`, or they spend the budget thinking and return an empty string.

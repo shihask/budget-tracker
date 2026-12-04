@@ -93,6 +93,30 @@ export function matchMasterByName(masters: Master[], name: string | null | undef
     ?? findDuplicateMaster(masters, name, MASTER_TYPES.PERSON)
 }
 
+/** A master the user's own description names as whole words — "Lulu groceries"
+ *  → Lulu. Used only to OFFER a tag (Smart Quick Add), never to set one.
+ *
+ *  Conservative on purpose (a wrong tag is worse than none, see matchMasterByName):
+ *  case-insensitive whole-word match only, names under 3 characters ignored, and
+ *  a name contained in another matched name yields to it ("Lulu" inside
+ *  "Lulu Mart"). Two unrelated masters named → ambiguous → null. */
+export function findMasterMentioned(masters: Master[], text: string | null | undefined): Master | null {
+  const hay = normalizeMasterName(text ?? '').toLowerCase()
+  if (!hay) return null
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const hits = masters.filter(m => {
+    const name = normalizeMasterName(m.name).toLowerCase()
+    if (name.length < 3) return false
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escape(name)}($|[^\\p{L}\\p{N}])`, 'u').test(hay)
+  })
+  const names = hits.map(m => normalizeMasterName(m.name).toLowerCase())
+  const outermost = hits.filter((_, i) => !names.some((other, j) => j !== i && other !== names[i] && other.includes(names[i])))
+  const distinct = new Set(outermost.map(m => normalizeMasterName(m.name).toLowerCase()))
+  if (distinct.size !== 1) return null
+  // Same name as both a merchant and a person: the merchant, as matchMasterByName does.
+  return outermost.find(m => m.type === MASTER_TYPES.MERCHANT) ?? outermost[0]
+}
+
 /** Name always; phone only for people. Merchants have no phone in practice, but
  *  saying so explicitly means the rule survives a merchant that somehow has one
  *  rather than depending on the data staying clean. */

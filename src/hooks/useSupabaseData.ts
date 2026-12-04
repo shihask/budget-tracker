@@ -16,6 +16,7 @@ import { ShareNotConfirmedError } from '@/features/household/lib/share'
 import { paidForChoices, type PaidSchedule } from '@/lib/recurring'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
 import { amountBounds, escapeIlike, SEARCH_MAX_ROWS, type TransactionFilterState } from '@/lib/transactionFilters'
+import { createHistoryLoader, reconcileHistory, SUGGESTION_COLUMNS, HISTORY_DAYS, HISTORY_MAX_ROWS, type HistoryLoader, type SuggestionRow } from '@/lib/quick-suggest'
 import {
   readQueue, updateQueue, buildQueueItem, toPendingTransaction, applyQueuedDeltas, reconcileQueue,
   removeQueuedFromState, isOnline, isNetworkError, toQueueError, type QueuedTransaction,
@@ -2631,6 +2632,46 @@ export function useSupabaseData(userId: string) {
     return { rows, truncated: true }
   }, [userId])
 
+  // Smart Quick Add history (docs/claude/quick-add-suggestions.md): one fetch per
+  // user per session, beyond the 200-row window. Opening Quick Add again reads the
+  // cache; a failed fetch just leaves Quick Add on state.transactions.
+  const historyLoaderRef = useRef<{ uid: string; loader: HistoryLoader } | null>(null)
+  const historyLoader = useCallback((): HistoryLoader => {
+    if (historyLoaderRef.current?.uid !== userId) {
+      historyLoaderRef.current = {
+        uid: userId,
+        loader: createHistoryLoader(async () => {
+          const since = localIso(new Date(Date.now() - HISTORY_DAYS * 86_400_000))
+          const { data, error } = await supabase
+            .from('transactions')
+            .select(SUGGESTION_COLUMNS)
+            .eq('user_id', userId)
+            .in('transaction_type', ['expense', 'income'])
+            .gte('transaction_date', since)
+            .order('transaction_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(HISTORY_MAX_ROWS)
+          if (error) throw error
+          return (data as unknown as SuggestionRow[]) ?? []
+        }),
+      }
+    }
+    return historyLoaderRef.current.loader
+  }, [userId])
+
+  const loadSuggestionHistory = useCallback(async () => {
+    const rows = await historyLoader().load()
+    if (rows) reconcileHistory(rows, stateRef.current.transactions)
+    return rows
+  }, [historyLoader])
+
+  // Every write path updates state.transactions for the rows it touches, so this
+  // one effect keeps the cache current without hooking into any of them.
+  useEffect(() => {
+    const cur = historyLoaderRef.current
+    if (cur?.uid === userId && cur.loader.rows) reconcileHistory(cur.loader.rows, state.transactions)
+  }, [state.transactions, userId])
+
   const adjustCreditCardBalance = useCallback(async (cardId: string, actualBalance: number, newBilled?: number) => {
     const card = stateRef.current.credit_cards.find(c => c.id === cardId)
     if (!card) return
@@ -2916,7 +2957,7 @@ export function useSupabaseData(userId: string) {
     addAccount, deleteAccount, updateAccount, adjustBalance,
     addGroup, updateGroup, deleteGroup, toggleGroupVisibility,
     addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket,
-    addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions,
+    addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, loadSuggestionHistory,
     addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment,
     addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid,
     addPlannedExpense, updatePlannedExpense, deletePlannedExpense,

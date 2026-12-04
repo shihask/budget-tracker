@@ -43,6 +43,7 @@ PWA, mobile-first, single-column layout (max ~720px on desktop)
 | Mint CFO answers, Mint find | `docs/claude/mint.md` |
 | Transactions search beyond the window, statement email | `docs/claude/transactions.md` |
 | QuickAdd auto-categorize, AI Edge Function, AI usage metering | `docs/claude/ai.md` |
+| Smart Quick Add suggestions, description autocomplete, merchant prediction, hand-picked-field protection | `docs/claude/quick-add-suggestions.md` |
 | Statement import storage protection | `docs/claude/statement-import.md` |
 | Offline entry queue, Save all | `docs/claude/offline.md` |
 | Push notifications (`?open=` screens) | `docs/claude/push.md` |

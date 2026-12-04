@@ -1,0 +1,76 @@
+# Smart Quick Add: suggestions, autocomplete, merchant prediction
+
+Read before changing Quick Add's chips, description dropdown, or anything that fills a Quick Add field.
+
+## Pieces
+| File | Role |
+|---|---|
+| `src/lib/quick-suggest.ts` | Pure engine: eligibility, grouping, scoring, prefill plan, history merge/reconcile, one-fetch loader. Every threshold is in `WEIGHTS` / `THRESHOLDS` |
+| `src/hooks/useQuickSuggestions.ts` | Builds the index for the open sheet and type; freezes "now" per open |
+| `src/components/DescriptionSuggestions.tsx` | Overlay dropdown under the description input |
+| `loadSuggestionHistory` in `useSupabaseData` | One history fetch per user per session plus the reconcile effect |
+| `findMasterMentioned` in `src/lib/masters.ts` | A master the description names, offered as a pill and never set |
+| Tests | `src/lib/__tests__/quick-suggest.test.ts` |
+
+No LLM, no Edge Function, no schema. Transaction history never leaves the device for this feature.
+
+## History
+- `state.transactions` is only 200 rows, so Quick Add asks for the last `HISTORY_DAYS` (120) days, capped at `HISTORY_MAX_ROWS` (1,500) and limited to `SUGGESTION_COLUMNS`. This happens **once per user per session**:
+  - Concurrent calls share the in-flight promise. After that, calls are served from memory.
+  - A failure resolves to null, and Quick Add stays on the 200 rows. A later open may retry, up to `HISTORY_MAX_ATTEMPTS` (2).
+  - Offline skips the fetch.
+  - Nothing waits on the fetch or shows a spinner for it.
+- **Invalidation without touching the ~40 write paths.** Every write updates `state.transactions` for the rows it changes, so one effect runs `reconcileHistory`:
+  - It upserts each expense or income row in state.
+  - It drops a row that state now holds as another type.
+  - It drops a cached row that is dated *after* state's oldest date but is missing from state, because inside the covered window "absent" means deleted.
+  - The boundary day and anything older are left alone.
+- `mergeHistory` applies the same window rule at read time, so the engine is correct even before the effect runs.
+- **Known staleness until the next session** (all harmless):
+  - A category merge rewriting old rows. Invalid category ids are filtered out.
+  - Old-dated imports. A few observations are missing.
+- If you add a write that changes transactions **without** updating state, the cache won't see it. Update state, as every existing path does.
+
+## Eligibility
+- **Out:** expense rows, excluding card-to-bank fees (`fee_for`).
+- **In:** income rows, excluding reimbursements (`reimbursement_for`).
+- **Move:** nothing.
+- A split payment counts **once** (per `split_group_id`), and its legs never vote for an account or an amount.
+- Grouping is case- and whitespace-insensitive. The label is the most recent casing.
+
+## Ranking
+`score = 0.35·freq + 0.25·recency + 0.30·timeFit·tConf + 0.10·dayFit·dConf`
+- `freq = log(1+n)/log(1+nMax)`, and `recency = exp(-days/14)`.
+- `timeFit` is the share of occurrences within ±60 min of now, measured around the clock.
+- `tConf` is 0 below 3 observations, 0.5 for 3–4, and 1 from 5. This is what stops a tiny sample from looking like a habit: at 3–4 observations, time adds at most 0.15, while frequency and recency together can reach 0.60.
+- `dayFit` is the weekday share above the 1/7 baseline. `dConf` is 0 below 4, 0.5 for 4–6, and 1 from 7.
+- Time comes from `txTime` (the chosen time, else `created_at` on the device clock). The weekday comes from `transaction_date` parsed as local y/m/d, never `new Date('YYYY-MM-DD')`, which is UTC.
+- **The score only orders; it never filters.** The order is: habits (n ≥ 2) by score, then one-offs (n = 1) by recency, then the first 6. The starter chips appear only on Out with no eligible history. Don't add a minimum score: it would hide the only personal entries a sparse user has.
+- The "Usual around now" caption needs n ≥ 5 and timeFit ≥ 0.5. Weak time evidence is never presented as a habit.
+- Weekly and monthly "recurring" labels are deliberately absent. Recurring payments are owned by `docs/claude/recurring.md`, and repeated spending is not a commitment.
+
+## Prefill (`planPrefill`)
+- **Description:** always set.
+- **Category:** the modal category at ≥ 60% of occurrences, still visible and valid for the type.
+- **Account:** the modal account at ≥ 60% of at least 2 single-account occurrences, still active, with cards allowed only on Out.
+- **Merchant:** a master on ≥ 60% of at least 3 tagged rows, and still live.
+- **Amount: never filled.** "usually ₹X" is display only (one exact value on ≥ 60% of the last ≤ 10, with at least 3).
+- Tapping a suggestion **never saves**. Hold-to-quick-save on an Out chip is the existing explicit save.
+- A merchant a suggestion fills is shown as a pill under the description ("At X ×"), because Who / where may be folded inside More options. A master the description *names* is only offered ("At X?").
+
+## Hand-picked fields win
+`categoryTouchedRef` and `accountTouchedRef` are set by a manual pick (CategorySelect, the account select, a `defaultAccountId` or reimbursement preset).
+- **Fills that respect them:**
+  - the auto-categorize effect (so typing no longer replaces a picked category);
+  - the local smart parse;
+  - `submitText` (AI and local, including voice);
+  - receipt auto-apply, which falls back to the banner;
+  - `planPrefill`.
+- **Explicit accepts that still win, and then count as the user's pick:**
+  - the receipt "tap to fill" banner (`applyExtractionToForm(result, true)`);
+  - a category chip;
+  - "Create category".
+- **On an Out/In switch:**
+  - The category touch resets, because the category is cleared.
+  - The account touch resets only when a card had to be replaced.
+- Any new code that fills category or account must check these refs.

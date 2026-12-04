@@ -7,7 +7,10 @@ import { fmt, localIso, localTime, round2, selectOnFocus } from '@/lib/utils'
 import { Glyph } from './Glyph'
 import { CategorySelect } from './CategorySelect'
 import { MasterSelect } from './MasterSelect'
-import { matchMasterByName, normalizeMasterName, isMasterTaggable, MASTER_TYPE_LABEL } from '@/lib/masters'
+import { matchMasterByName, normalizeMasterName, isMasterTaggable, MASTER_TYPE_LABEL, findMasterMentioned, masterById } from '@/lib/masters'
+import { planPrefill, normalizeDescription, type Suggestion, type SuggestionRow } from '@/lib/quick-suggest'
+import { useQuickSuggestions } from '@/hooks/useQuickSuggestions'
+import { DescriptionSuggestions } from './DescriptionSuggestions'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { QuickAmountBody } from './QuickAmountSheet'
 import { ReceiptField, type ReceiptFieldHandle } from './ReceiptField'
@@ -159,9 +162,18 @@ interface QuickAddSheetProps {
   household?: HouseholdShareContext | null
   /** "Paid from emergency fund" (docs/claude/emergency-fund.md). Absent hides the switch. */
   onEmergencyUse?: (input: { clientId: string; transactionId: string; amount: number }) => Promise<EmergencyFundResult>
+  /** Smart Quick Add's one-per-session history fetch (useSupabaseData). Absent =
+   *  suggestions run on state.transactions alone. */
+  loadSuggestionHistory?: () => Promise<Map<string, SuggestionRow> | null>
 }
 
-export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAddCategory, autopilotEnabled: autopilotSetting = false, offline = false, trackBorrowings = true, onUpdateSettings, onBusyChange, defaultTxType, defaultCategoryId, defaultAccountId, defaultEventId, defaultMasterId, onAddMaster, defaultReimbursement, onUploadReceipt, onReceiptFailed, showSmartInputTip, onDismissSmartInputTip, showReimbursementTip, onDismissReimbursementTip, household = null, onEmergencyUse }: QuickAddSheetProps) {
+/** The pre-history starter chips, as suggestions with nothing to prefill. */
+const STARTER_CHIPS: Suggestion[] = ['Tea', 'Petrol', 'Groceries', 'Medical', 'Shopping'].map(label => ({
+  key: label.toLowerCase(), label, n: 0, score: 0, isHabit: false, usualNow: false,
+  categoryId: null, accountId: null, masterId: null, typicalAmount: null, lastDate: '',
+}))
+
+export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAddCategory, autopilotEnabled: autopilotSetting = false, offline = false, trackBorrowings = true, onUpdateSettings, onBusyChange, defaultTxType, defaultCategoryId, defaultAccountId, defaultEventId, defaultMasterId, onAddMaster, defaultReimbursement, onUploadReceipt, onReceiptFailed, showSmartInputTip, onDismissSmartInputTip, showReimbursementTip, onDismissReimbursementTip, household = null, onEmergencyUse, loadSuggestionHistory }: QuickAddSheetProps) {
   // "Share with Household": OFF on every open, never remembered. shareKey is this
   // form's idempotency key — reused by a retry, so a lost answer can't double-save.
   const [shareOn, setShareOn] = useState(false)
@@ -227,6 +239,19 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const smartInputRef = useRef<HTMLInputElement | null>(null)
   const receiptFieldRef = useRef<ReceiptFieldHandle | null>(null)
   const initialCategoryIdRef = useRef('')
+  // A category / account the user chose themselves. Automatic fills (description
+  // typing, smart input, voice, receipt auto-apply, suggestions) never replace
+  // it; only an explicit accept (receipt banner, a category chip) can.
+  const categoryTouchedRef = useRef(false)
+  const accountTouchedRef = useRef(false)
+  // Description autocomplete: open only while the user is typing in that field.
+  const [descFocused, setDescFocused] = useState(false)
+  const [descTyped, setDescTyped] = useState(false)
+  const [descQuery, setDescQuery] = useState('')
+  const [descActive, setDescActive] = useState(-1)
+  // A master the description names, offered as a pill; dismissed per sheet open.
+  const [dismissedMentionId, setDismissedMentionId] = useState<string | null>(null)
+  const [suggestedMasterId, setSuggestedMasterId] = useState<string | null>(null)
   const initialDateRef = useRef('')
   // The time field opens on "now"; only a changed value is saved (see pickedTime).
   const initialTimeRef = useRef('')
@@ -279,29 +304,17 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const catsRef = useRef(cats)
   catsRef.current = cats
 
-  // Compute top 8 most-used expense descriptions from transaction history
-  const topDescriptions = useMemo(() => {
-    const freq: Record<string, { count: number; category_id: string | null }> = {}
-    state.transactions
-      .filter(t => t.transaction_type === 'expense')
-      .forEach(t => {
-        const key = t.description.trim()
-        if (!key) return
-        if (!freq[key]) freq[key] = { count: 0, category_id: t.category_id }
-        freq[key].count++
-      })
-    return Object.entries(freq)
-      .sort((a, b) => b[1].count - a[1].count)
-      .slice(0, 8)
-      .map(([label, { category_id }]) => ({ label, category_id }))
-  }, [state.transactions])
+  // Smart Quick Add: personal suggestions ranked by habit, recency and time of
+  // day (src/lib/quick-suggest.ts, docs/claude/quick-add-suggestions.md).
+  const suggestions = useQuickSuggestions({ open, txType, state, cats, offline, loadSuggestionHistory })
 
   // Long press handlers
   const startLongPress = (label: string, category_id: string | null) => {
     longPressFired.current = false
     longPressTimer.current = setTimeout(() => {
       longPressFired.current = true
-      const lastTx = state.transactions.find(t => t.description.trim() === label && t.transaction_type === 'expense')
+      const key = normalizeDescription(label)
+      const lastTx = state.transactions.find(t => t.transaction_type === 'expense' && normalizeDescription(t.description) === key)
       const lastAcc = state.accounts.find(a => a.is_active)
       setQuickAmount(lastTx ? String(lastTx.amount) : '')
       setQuickAccountId(lastTx?.from_account_id || lastAcc?.id || '')
@@ -313,10 +326,10 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     if (longPressTimer.current) clearTimeout(longPressTimer.current)
   }
 
-  const handleChipTouchEnd = (label: string, category_id: string | null) => {
+  const handleChipTouchEnd = (s: Suggestion) => {
     if (!longPressFired.current) {
       cancelLongPress()
-      if (!longPressChip) applyQuick(label, category_id)
+      if (!longPressChip) applySuggestion(s)
     }
     longPressFired.current = false
   }
@@ -401,6 +414,16 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
         from_account_id: (defaultReimbursement && paidFromAccountId(defaultReimbursement.targetId)) || firstAccount,
       })
       initialCategoryIdRef.current = firstCat
+      categoryTouchedRef.current = false
+      // An account chosen by the entry point (Accounts card, reimbursement target)
+      // is as deliberate as one picked by hand.
+      accountTouchedRef.current = !!presetAccountId || !!defaultReimbursement
+      setDescFocused(false)
+      setDescTyped(false)
+      setDescQuery('')
+      setDescActive(-1)
+      setDismissedMentionId(null)
+      setSuggestedMasterId(null)
       initialDateRef.current = localIso(now)
       initialTimeRef.current = localTime(now)
       setTxType(initType)
@@ -438,11 +461,20 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const categoryVal = watch('category_id')
   const dateVal = watch('date')
 
+  // Description autocomplete runs on a short debounce — in-memory matching, but
+  // no need to re-rank on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDescQuery(descriptionVal ?? ''), 120)
+    return () => clearTimeout(t)
+  }, [descriptionVal])
+
   // Auto-categorize: history match → name match → keyword fallback
   // Uses catsRef so adding a new category doesn't re-trigger this effect
   useEffect(() => {
     if (aiJustParsed.current) { aiJustParsed.current = false; return }
     if (!descriptionVal.trim()) { setAiSuggestion(null); setCatSuggestions([]); return }
+    // A category the user picked stays picked, whatever they type afterwards.
+    if (categoryTouchedRef.current) { setAiSuggestion(null); setCatSuggestions([]); return }
 
     if (txType === 'income') {
       setAiSuggestion(null); setCatSuggestions([])
@@ -506,14 +538,17 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       const parsed = parseSmartInput(smartInput.trim(), allAccs, cats)
       if (parsed.description) setValue('description', parsed.description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
-      if (parsed.accountId) setValue('from_account_id', parsed.accountId, { shouldValidate: true })
-      if (parsed.categoryId) setValue('category_id', parsed.categoryId, { shouldValidate: true })
+      // The preview row names only what was actually filled in.
+      const accountId = accountTouchedRef.current ? null : parsed.accountId
+      const categoryId = categoryTouchedRef.current ? null : parsed.categoryId
+      if (accountId) setValue('from_account_id', accountId, { shouldValidate: true })
+      if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
       applyMasterFromName(parsed.description)
       setSmartParsed({
         description: parsed.description,
         amount: parsed.amount,
-        accountName: allAccs.find(a => a.id === parsed.accountId)?.name ?? null,
-        categoryName: cats.find(c => c.id === parsed.categoryId)?.name ?? null,
+        accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
+        categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
       })
     }, 400)
     return () => clearTimeout(timer)
@@ -541,14 +576,11 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setAiSuggestion(null)
       if (result.description) setValue('description', result.description, { shouldValidate: true })
       if (result.amount !== null) setValue('amount', result.amount, { shouldValidate: true })
-      if (result.account) {
-        const acc = allAccs.find(a => a.name === result.account)
-        if (acc) setValue('from_account_id', acc.id, { shouldValidate: true })
-      }
-      if (result.category) {
-        const cat = catsRef.current.find(c => c.name === result.category)
-        if (cat) setValue('category_id', cat.id, { shouldValidate: true })
-      }
+      // A hand-picked account / category stays; the preview names only what was filled.
+      const acc = !accountTouchedRef.current && result.account ? allAccs.find(a => a.name === result.account) : undefined
+      if (acc) setValue('from_account_id', acc.id, { shouldValidate: true })
+      const cat = !categoryTouchedRef.current && result.category ? catsRef.current.find(c => c.name === result.category) : undefined
+      if (cat) setValue('category_id', cat.id, { shouldValidate: true })
       // parseExpenseWithAI has no `merchant` field, but its description is the
       // same cleaned payee name the receipt extractor produces, so the one
       // matcher serves both without an Edge Function change.
@@ -556,22 +588,24 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setSmartParsed({
         description: result.description ?? '',
         amount: result.amount ?? null,
-        accountName: result.account ?? null,
-        categoryName: result.category ?? null,
+        accountName: acc ? (result.account ?? null) : null,
+        categoryName: cat ? (result.category ?? null) : null,
       })
       setAiSuccess(true)
     } else {
       const parsed = parseSmartInput(text, allAccs, cats)
+      const accountId = accountTouchedRef.current ? null : parsed.accountId
+      const categoryId = categoryTouchedRef.current ? null : parsed.categoryId
       if (parsed.description) setValue('description', parsed.description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
-      if (parsed.accountId) setValue('from_account_id', parsed.accountId, { shouldValidate: true })
-      if (parsed.categoryId) setValue('category_id', parsed.categoryId, { shouldValidate: true })
+      if (accountId) setValue('from_account_id', accountId, { shouldValidate: true })
+      if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
       applyMasterFromName(parsed.description)
       setSmartParsed({
         description: parsed.description,
         amount: parsed.amount,
-        accountName: allAccs.find(a => a.id === parsed.accountId)?.name ?? null,
-        categoryName: cats.find(c => c.id === parsed.categoryId)?.name ?? null,
+        accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
+        categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
       })
       setAiSuccess(true)
     }
@@ -596,7 +630,9 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     else setMasterOffer(normalizeMasterName(name))
   }
 
-  const applyExtractionToForm = (result: AIReceiptExtraction) => {
+  /** `explicit`: the user tapped "tap to fill", so the receipt's category wins
+   *  over one they picked by hand — and counts as their pick from then on. */
+  const applyExtractionToForm = (result: AIReceiptExtraction, explicit = false) => {
     aiJustParsed.current = true
     setCatSuggestions([])
     setAiSuggestion(null)
@@ -606,9 +642,13 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     // `merchant` is the Edge Function's alias of the cleaned description; prefer
     // it so this keeps working if the two ever diverge.
     applyMasterFromName(result.merchant ?? result.description)
+    if (categoryTouchedRef.current && !explicit) return
     if (result.category) {
       const cat = catsRef.current.find(c => c.name === result.category)
-      if (cat) setValue('category_id', cat.id, { shouldValidate: true })
+      if (cat) {
+        setValue('category_id', cat.id, { shouldValidate: true })
+        if (explicit) categoryTouchedRef.current = true
+      }
     } else if (result.suggestion) {
       setAiSuggestion(result.suggestion)
     }
@@ -621,6 +661,8 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     !!descriptionVal.trim() ||
     amountVal > 0 ||
     !!masterId ||
+    // Receipts never set the account, so only a picked category matters here.
+    categoryTouchedRef.current ||
     (!!categoryVal && categoryVal !== initialCategoryIdRef.current) ||
     dateVal !== initialDateRef.current
 
@@ -631,7 +673,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
 
   const applyReceiptSuggestion = () => {
     if (!receiptSuggestion) return
-    applyExtractionToForm(receiptSuggestion)
+    applyExtractionToForm(receiptSuggestion, true)
     setReceiptSuggestion(null)
   }
 
@@ -662,13 +704,31 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     recognition.start()
   }
 
-  const applyQuick = (label: string, category_id: string | null) => {
-    setValue('description', label, { shouldValidate: true })
-    if (category_id) setValue('category_id', category_id, { shouldValidate: true })
-    else {
-      const guessed = guessCategory(label, cats)
+  /** A chip or a description match was tapped. Fills only what history supports
+   *  (planPrefill) and never a field the user set; never the amount; never saves. */
+  const applySuggestion = (s: Suggestion) => {
+    const patch = planPrefill(s, {
+      categoryTouched: categoryTouchedRef.current,
+      accountTouched: accountTouchedRef.current,
+      masterId,
+      splitMode: !!splitLegs,
+    })
+    setDescTyped(false)
+    setDescActive(-1)
+    if (patch.category_id) {
+      // Skip the auto-categorize pass this description change would trigger, or
+      // its most-recent-row match would replace the habitual category. Only when
+      // the description actually changes — otherwise no pass runs to consume it.
+      if (patch.description !== descriptionVal) aiJustParsed.current = true
+      setValue('category_id', patch.category_id, { shouldValidate: true })
+    } else if (!categoryTouchedRef.current && patch.description === descriptionVal) {
+      // Same text, so the auto-categorize pass won't run: do its keyword step here.
+      const guessed = guessCategory(patch.description, cats)
       if (guessed) setValue('category_id', guessed, { shouldValidate: true })
     }
+    setValue('description', patch.description, { shouldValidate: true })
+    if (patch.from_account_id) setValue('from_account_id', patch.from_account_id, { shouldValidate: true })
+    if (patch.master_id) { setMasterId(patch.master_id); setMasterOffer(null); setSuggestedMasterId(patch.master_id) }
     // Only steal focus to the amount field if the user hasn't already entered one
     if (!amountVal) {
       setTimeout(() => {
@@ -884,6 +944,34 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   // the toggle opens onto nothing. Transfers name nobody and hold no receipt.
   const hasAdvancedFields = isExpense || (txType === 'income' && state.masters.length > 0)
   const isReimbursing = txType === 'income' && incomePurpose === 'reimbursement'
+
+  // Smart Quick Add surfaces. Starter chips only on Out and only before there is
+  // any history, exactly as before; In shows chips only from the user's own history.
+  const chipList = suggestions.chips.length > 0 ? suggestions.chips : isExpense ? STARTER_CHIPS : []
+  const descMatches = !isTransfer && !isReimbursing && descFocused && descTyped ? suggestions.match(descQuery) : []
+  const descActiveIdx = descActive < descMatches.length ? descActive : -1
+  const suggestionDetail = (s: Suggestion): string => {
+    const parts: string[] = []
+    const cat = s.categoryId ? state.categories.find(x => x.id === s.categoryId) : undefined
+    if (cat) parts.push(cat.name)
+    const acc = s.accountId
+      ? state.accounts.find(a => a.id === s.accountId) ?? (state.credit_cards ?? []).find(cc => cc.id === s.accountId)
+      : undefined
+    if (acc) parts.push(acc.name)
+    if (s.typicalAmount !== null) parts.push(`usually ${fmt(s.typicalAmount)}`)
+    const m = masterById(state.masters, s.masterId)
+    if (m) parts.push(`at ${m.name}`)
+    return parts.join(' · ')
+  }
+  // A master the user's own words name — offered, never set (findMasterMentioned).
+  const mentionedMaster = !masterId && isMasterTaggable(txType) && !isReimbursing && descriptionVal?.trim()
+    ? findMasterMentioned(state.masters, descriptionVal)
+    : null
+  const mentionOffer = mentionedMaster && mentionedMaster.id !== dismissedMentionId ? mentionedMaster : null
+  // A master a suggestion filled in. The Who / where field may be folded away in
+  // More options, so it is shown by the description rather than set out of sight.
+  const suggestedMaster = suggestedMasterId && suggestedMasterId === masterId ? masterById(state.masters, masterId) : null
+
   // Share with Household — offered only with a household and a shareable form.
   // Derived, not reset by an effect: switching to a transfer / reimbursement /
   // split turns sharing off visibly (shareBlocked note) and never saves a share.
@@ -983,7 +1071,12 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 // field would submit an id the select can no longer show.
                 if (t !== 'expense' &&(state.credit_cards || []).some(cc => cc.id === fromAccountId)) {
                   setValue('from_account_id', accs[0]?.id || '', { shouldValidate: true })
+                  // The picked card is gone, so there is no longer a pick to protect.
+                  accountTouchedRef.current = false
                 }
+                setDescTyped(false)
+                setSuggestedMasterId(null)
+                setDismissedMentionId(null)
                 // Leaving the income tab leaves reimbursement mode with it.
                 if (t !== 'income') {
                   setIncomePurpose('income')
@@ -995,6 +1088,8 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                   // Reset description and category when switching between expense/income
                   setValue('description', '', { shouldValidate: false })
                   setValue('category_id', '', { shouldValidate: false })
+                  // The category was just cleared — nothing picked to protect.
+                  categoryTouchedRef.current = false
                   setSmartInput('')
                   setSmartParsed(null)
                 }
@@ -1027,6 +1122,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                     }
                   } else {
                     setValue('category_id', '', { shouldValidate: false })
+                    categoryTouchedRef.current = false
                     // Choosing it teaches it better than reading about it does.
                     if (showReimbursementTip) onDismissReimbursementTip?.()
                   }
@@ -1227,9 +1323,10 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
           </div>
         )}
 
-        {/* Quick chips — expense only, dynamic from history. Collapses once the
-            user starts entering the transaction another way; see showQuickChips. */}
-        {isExpense && !isTransfer && (
+        {/* Quick chips — personal suggestions for Out and In (useQuickSuggestions).
+            Collapses once the user starts entering the transaction another way;
+            see showQuickChips. Hold-to-save stays expense-only, as before. */}
+        {!isTransfer && !isReimbursing && chipList.length > 0 && (
           <div style={{
             // 240px is a deliberate over-estimate, NOT the measured height. The
             // row is ~110px today, but chip labels wrap on small screens, under
@@ -1244,22 +1341,21 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
             transition: 'max-height 0.3s cubic-bezier(0.4,0,0.2,1), opacity 0.2s ease, margin-bottom 0.3s cubic-bezier(0.4,0,0.2,1)',
           }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', maxHeight: '72px', overflow: 'hidden' }}>
-              {(topDescriptions.length === 0
-                ? ['Tea', 'Petrol', 'Groceries', 'Medical', 'Shopping'].map(label => ({ label, category_id: null }))
-                : topDescriptions
-              ).map(({ label, category_id }) => {
+              {chipList.map(s => {
+                const { label } = s
                 const active = descriptionVal === label
                 const isLongPressed = longPressChip?.label === label
+                const hold = () => { if (isExpense) startLongPress(label, s.categoryId) }
                 return (
-                  <div key={label} style={{ position: 'relative' }}>
+                  <div key={s.key} style={{ position: 'relative' }}>
                     <button
                       type="button"
-                      onClick={() => !longPressChip && applyQuick(label, category_id)}
-                      onMouseDown={() => startLongPress(label, category_id)}
+                      onClick={() => !longPressChip && applySuggestion(s)}
+                      onMouseDown={hold}
                       onMouseUp={cancelLongPress}
                       onMouseLeave={cancelLongPress}
-                      onTouchStart={e => { e.preventDefault(); startLongPress(label, category_id) }}
-                      onTouchEnd={e => { e.preventDefault(); handleChipTouchEnd(label, category_id) }}
+                      onTouchStart={e => { e.preventDefault(); hold() }}
+                      onTouchEnd={e => { e.preventDefault(); handleChipTouchEnd(s) }}
                       onContextMenu={e => e.preventDefault()}
                       style={{
                         border: `1.5px solid ${active || isLongPressed ? c.accent : c.faint}`,
@@ -1304,7 +1400,9 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
               })}
             </div>
             <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, marginTop: 6 }}>
-              Tap to fill · Hold to quick save
+              {suggestions.caption === 'usual-now' ? 'Usual around now · '
+                : suggestions.caption === 'frequent' ? 'Suggested for you · ' : ''}
+              {isExpense ? 'Tap to fill · Hold to quick save' : 'Tap to fill'}
             </div>
           </div>
         )}
@@ -1359,9 +1457,69 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
             {!isTransfer && (
               <div>
                 <label style={labelStyle}>Description</label>
-                <input {...register('description')} placeholder={isExpense ? 'e.g. Evening Tea' : 'e.g. Salary'}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur() } }}
-                  style={{ ...inputStyle, borderColor: errors.description ? c.bad : c.faint }} />
+                <div style={{ position: 'relative' }}>
+                  <input {...register('description', { onChange: () => { setDescTyped(true); setDescActive(-1) } })}
+                    placeholder={isExpense ? 'e.g. Evening Tea' : 'e.g. Salary'}
+                    autoComplete="off"
+                    role="combobox"
+                    aria-expanded={descMatches.length > 0}
+                    aria-autocomplete="list"
+                    onFocus={() => setDescFocused(true)}
+                    onBlur={() => { setDescFocused(false); setDescTyped(false) }}
+                    onKeyDown={e => {
+                      if (descMatches.length > 0) {
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setDescActive((descActiveIdx + 1) % descMatches.length); return }
+                        if (e.key === 'ArrowUp') { e.preventDefault(); setDescActive(descActiveIdx <= 0 ? descMatches.length - 1 : descActiveIdx - 1); return }
+                        if (e.key === 'Escape') { e.preventDefault(); setDescTyped(false); return }
+                        if (e.key === 'Enter' && descActiveIdx >= 0) { e.preventDefault(); applySuggestion(descMatches[descActiveIdx]); return }
+                      }
+                      if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur() }
+                    }}
+                    style={{ ...inputStyle, borderColor: errors.description ? c.bad : c.faint }} />
+                  <DescriptionSuggestions
+                    items={descMatches}
+                    activeIndex={descActiveIdx}
+                    detail={suggestionDetail}
+                    onPick={applySuggestion}
+                    onHover={setDescActive}
+                  />
+                </div>
+                {/* Merchant from history (filled) or named in the description
+                    (offered). Shown here because Who / where may be folded away. */}
+                {(suggestedMaster || mentionOffer) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                    {suggestedMaster ? (
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 999,
+                        padding: '4px 6px 4px 10px', background: c.accentSoft, color: c.accent,
+                        font: '600 11.5px Plus Jakarta Sans', maxWidth: '100%',
+                      }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>At {suggestedMaster.name}</span>
+                        <button type="button" aria-label={`Remove ${suggestedMaster.name}`}
+                          onClick={() => { setMasterId(''); setSuggestedMasterId(null) }}
+                          style={{ border: 'none', background: 'transparent', color: c.accent, cursor: 'pointer', padding: '0 4px', font: '700 13px Plus Jakarta Sans', lineHeight: 1 }}>
+                          ×
+                        </button>
+                      </span>
+                    ) : mentionOffer && (
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999,
+                        border: `1.5px dashed ${c.accent}`, color: c.accent, maxWidth: '100%',
+                      }}>
+                        <button type="button"
+                          onClick={() => { setMasterId(mentionOffer.id); setMasterOffer(null); setSuggestedMasterId(mentionOffer.id) }}
+                          style={{ border: 'none', background: 'transparent', color: c.accent, cursor: 'pointer', padding: '3px 2px 3px 10px', font: '600 11.5px Plus Jakarta Sans', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          At {mentionOffer.name}?
+                        </button>
+                        <button type="button" aria-label="Dismiss"
+                          onClick={() => setDismissedMentionId(mentionOffer.id)}
+                          style={{ border: 'none', background: 'transparent', color: c.accent, cursor: 'pointer', padding: '3px 8px 3px 4px', font: '700 13px Plus Jakarta Sans', lineHeight: 1 }}>
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1436,7 +1594,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                   </div>
                   <CategorySelect
                     value={categoryVal}
-                    onChange={v => setValue('category_id', v, { shouldValidate: true })}
+                    onChange={v => { categoryTouchedRef.current = true; setValue('category_id', v, { shouldValidate: true }) }}
                     state={state}
                     onAddCategory={onAddCategory}
                     allowAdd={!offline}
@@ -1455,7 +1613,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                           <button
                             key={cat.id}
                             type="button"
-                            onClick={() => { setValue('category_id', cat.id, { shouldValidate: true }); setCatSuggestions([]) }}
+                            onClick={() => { categoryTouchedRef.current = true; setValue('category_id', cat.id, { shouldValidate: true }); setCatSuggestions([]) }}
                             style={{
                               border: `1.5px solid ${active ? c.accent : c.faint}`,
                               background: active ? c.accentSoft : c.surface2,
@@ -1477,6 +1635,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                       type="button"
                       onClick={async () => {
                         const newId = await onAddCategory(aiSuggestion.name, aiSuggestion.group)
+                        categoryTouchedRef.current = true
                         setValue('category_id', newId, { shouldValidate: true })
                         setAiSuggestion(null)
                       }}
@@ -1516,7 +1675,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                       creditCards={state.credit_cards || []}
                     />
                   ) : (
-                    <select {...register('from_account_id')} style={inputStyle}>
+                    <select {...register('from_account_id', { onChange: () => { accountTouchedRef.current = true } })} style={inputStyle}>
                       <optgroup label="Bank / Cash">
                         {accs.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                       </optgroup>
