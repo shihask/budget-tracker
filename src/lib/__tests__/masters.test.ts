@@ -473,3 +473,46 @@ describe('masters across a whole lend-and-repay cycle', () => {
     expect(masterPaid(owed, 'meera')).toBe(1000)
   })
 })
+
+// ── Smart input merchant split (Quick Add) ──────────────────────────────────
+import { splitMerchantPhrase, stripMerchantMention, tidyMerchantName } from '@/lib/masters'
+
+describe('splitMerchantPhrase', () => {
+  const split = (s: string) => {
+    const r = splitMerchantPhrase(s.split(' '))
+    return { description: r.descTokens.join(' '), merchant: r.merchant }
+  }
+  it('splits on an explicit "at", "@" or "from"', () => {
+    expect(split('evening tea at ul cyber park')).toEqual({ description: 'evening tea', merchant: 'Ul Cyber Park' })
+    expect(split('tea @lulu')).toEqual({ description: 'tea', merchant: 'Lulu' })
+    expect(split('biryani from Paragon')).toEqual({ description: 'biryani', merchant: 'Paragon' })
+    expect(split('snacks at the Bakery')).toEqual({ description: 'snacks', merchant: 'Bakery' })
+  })
+  it('never guesses without a marker', () => {
+    expect(split('evening tea ul cyber park')).toEqual({ description: 'evening tea ul cyber park', merchant: null })
+  })
+  it('a dangling marker (its account already removed) names no merchant', () => {
+    expect(split('tea from')).toEqual({ description: 'tea from', merchant: null })
+  })
+  it('a leading marker leaves the merchant as the description', () => {
+    expect(split('at Lulu')).toEqual({ description: 'Lulu', merchant: 'Lulu' })
+  })
+})
+
+describe('tidyMerchantName', () => {
+  it('title-cases all-lowercase input and keeps the user\'s own capitals', () => {
+    expect(tidyMerchantName('ul  cyber park')).toBe('Ul Cyber Park')
+    expect(tidyMerchantName('UL Cyber Park')).toBe('UL Cyber Park')
+  })
+})
+
+describe('stripMerchantMention', () => {
+  it('takes the saved merchant out of the description', () => {
+    expect(stripMerchantMention('evening tea ul cyber park', 'UL Cyber Park')).toBe('evening tea')
+    expect(stripMerchantMention('tea at Lulu Mart today', 'Lulu Mart')).toBe('tea today')
+  })
+  it('only whole words, and never empties the description', () => {
+    expect(stripMerchantMention('rahulraj lunch', 'Rahul')).toBe('rahulraj lunch')
+    expect(stripMerchantMention('Lulu', 'Lulu')).toBe('Lulu')
+  })
+})

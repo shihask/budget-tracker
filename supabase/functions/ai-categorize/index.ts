@@ -867,11 +867,12 @@ Accounts: ${(accountNames ?? []).join(', ') || 'none'}
 Categories: ${expenseCats.join(', ') || 'none'}
 
 Return exactly this JSON shape:
-{"description":"cleaned item name","amount":null,"account":null,"category":null}
+{"description":"cleaned item name","amount":null,"account":null,"category":null,"merchant":null}
 
 Rules:
 - amount: ANY standalone number at the start or end is the price/amount (e.g. "266 Z5 subscription" → amount=266, "coffee 80" → amount=80). null only if truly no number present.
-- description: the item/purpose only, cleaned up, fix typos, remove the amount number and account/filler words
+- description: the item/purpose only, cleaned up, fix typos, remove the amount number, account/filler words AND the merchant
+- merchant: the shop, restaurant, place or person paid, if the input names one, in its usual capitalisation (e.g. "evening tea ul cyber park 20" → description "Evening tea", merchant "UL Cyber Park"; "lunch at paragon" → description "Lunch", merchant "Paragon"). null if no merchant is named — never invent one, and never repeat the item as the merchant (e.g. "petrol 500" → merchant null)
 - account: fuzzy-match to closest name in Accounts list (e.g. "aksis"→"Axis", "fedral"→"Federal"), null if no reasonable match
 - category: exact name from Categories list that best matches the item, null if unsure`
 
@@ -898,7 +899,7 @@ Rules:
       recordUsage(mode === 'parse' ? 'parse' : 'categorize', MODEL_TEXT_SMALL, groqData?.usage)
       const raw = groqData?.choices?.[0]?.message?.content?.trim() ?? ''
 
-      let parsed: { description?: string; amount?: number | null; account?: string | null; category?: string | null } = {}
+      let parsed: { description?: string; amount?: number | null; account?: string | null; category?: string | null; merchant?: string | null } = {}
       try {
         const jsonMatch = raw.match(/\{[\s\S]*\}/)
         if (jsonMatch) parsed = JSON.parse(jsonMatch[0])
@@ -908,6 +909,12 @@ Rules:
 
       const validAccount = (accountNames ?? []).find((a: string) => a.toLowerCase() === (parsed.account ?? '').toLowerCase()) ?? null
       const validCategory = (categoryNames ?? []).find((c: string) => c.toLowerCase() === (parsed.category ?? '').toLowerCase()) ?? null
+      // Untrusted model output: a short string that is not just the item again.
+      // The client only ever OFFERS an unknown merchant; nothing is created here.
+      const rawMerchant = typeof parsed.merchant === 'string' ? parsed.merchant.trim() : ''
+      const validMerchant = rawMerchant && rawMerchant.length <= 60
+        && rawMerchant.toLowerCase() !== (parsed.description ?? '').trim().toLowerCase()
+        ? rawMerchant : null
 
       await flushUsage()
 
@@ -917,6 +924,7 @@ Rules:
           amount: typeof parsed.amount === 'number' ? parsed.amount : null,
           account: validAccount,
           category: validCategory,
+          merchant: validMerchant,
           used: used + 1,
           usage_pct: await currentUsagePct(),
           enforcing: ENFORCE_TOKEN_LIMIT,

@@ -117,6 +117,50 @@ export function findMasterMentioned(masters: Master[], text: string | null | und
   return outermost.find(m => m.type === MASTER_TYPES.MERCHANT) ?? outermost[0]
 }
 
+/** Words that introduce a merchant in a typed entry: "tea at Lulu", "tea @lulu",
+ *  "biryani from Paragon". The account is removed before this runs, so
+ *  "tea 20 from cash" leaves "from" with nothing after it — no merchant. */
+const MERCHANT_MARKERS = new Set(['at', '@', 'from'])
+const MERCHANT_FILLER = new Set(['the', 'a', 'an'])
+
+/** All-lowercase input is title-cased ("ul cyber park" → "Ul Cyber Park");
+ *  anything the user capitalised themselves is kept as typed ("UL Cyber Park"). */
+export function tidyMerchantName(raw: string): string {
+  const name = normalizeMasterName(raw)
+  if (name !== name.toLowerCase()) return name
+  return name.replace(/(^|\s)(\p{L})/gu, (_, sp: string, ch: string) => sp + ch.toUpperCase())
+}
+
+/** Splits an explicit merchant phrase off a typed entry. Only an explicit marker
+ *  counts — "evening tea ul cyber park" has none, so it returns no merchant
+ *  rather than guessing where the item ends (the AI parse and saved-merchant
+ *  matching cover that case). A leading marker ("at Lulu") leaves the merchant
+ *  as the description too, the way a receipt's description is its merchant. */
+export function splitMerchantPhrase(tokens: string[]): { descTokens: string[]; merchant: string | null } {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i].toLowerCase()
+    let rest: string[] | null = null
+    if (MERCHANT_MARKERS.has(t)) rest = tokens.slice(i + 1)
+    else if (t.startsWith('@') && t.length > 1) rest = [tokens[i].slice(1), ...tokens.slice(i + 1)]
+    if (!rest) continue
+    const name = rest.filter((w, j) => !(j === 0 && MERCHANT_FILLER.has(w.toLowerCase())))
+    if (name.length === 0) continue
+    const before = tokens.slice(0, i)
+    return { descTokens: before.length > 0 ? before : name, merchant: tidyMerchantName(name.join(' ')) }
+  }
+  return { descTokens: tokens, merchant: null }
+}
+
+/** The description with a saved merchant's name taken out — "evening tea ul
+ *  cyber park" + UL Cyber Park → "evening tea" — along with a marker left
+ *  dangling before it. Returns the input unchanged if nothing would remain. */
+export function stripMerchantMention(description: string, name: string): string {
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`(^|\\s)(?:(?:at|from)\\s+|@)?${escape(normalizeMasterName(name))}(?=$|[^\\p{L}\\p{N}])`, 'iu')
+  const out = normalizeMasterName(description.replace(re, ' '))
+  return out || description
+}
+
 /** Name always; phone only for people. Merchants have no phone in practice, but
  *  saying so explicitly means the rule survives a merchant that somehow has one
  *  rather than depending on the data staying clean. */

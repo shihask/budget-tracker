@@ -58,6 +58,22 @@ No LLM, no Edge Function, no schema. Transaction history never leaves the device
 - Tapping a suggestion **never saves**. Hold-to-quick-save on an Out chip is the existing explicit save.
 - A merchant a suggestion fills is shown as a pill under the description ("At X ×"), because Who / where may be folded inside More options. A master the description *names* is only offered ("At X?").
 
+## Merchant from smart input and voice (`applyMerchantFromParse`)
+Typed text and voice ("evening tea ul cyber park 20") run in this order:
+1. **A merchant the parse named.**
+   - The AI parse returns `merchant` (Edge Function `parse` mode, validated as ≤ 60 chars and not the item repeated).
+   - The local parser splits off an explicit `at` / `@` / `from` phrase (`splitMerchantPhrase`). With no marker it never guesses where the item ends.
+   - If the name is saved, it's set. If it's new, it's **offered** under its own tidied name ("+ Add 'Ul Cyber Park' as a merchant"), and is created only on a tap.
+2. **Otherwise, a saved merchant the text names** (`findMasterMentioned`) is set, and `stripMerchantMention` removes its name from the description.
+3. **Otherwise nothing.** The whole sentence is never offered as a merchant. That was the old behavior, and it produced offers like "+ Add 'evening tea ul cyber park'".
+
+How it behaves around the user:
+- A merchant the user picked by hand is never replaced.
+- One that this function set (`autoMasterRef`) may be replaced, because the local parse re-runs as the user types.
+- A set merchant shows as the "At X ×" pill under the description.
+- When More options is collapsed, the add-offer is also shown there.
+- Receipts keep `applyMasterFromName`, since a receipt's description *is* its merchant.
+
 ## Hand-picked fields win
 `categoryTouchedRef` and `accountTouchedRef` are set by a manual pick (CategorySelect, the account select, a `defaultAccountId` or reimbursement preset).
 - **Fills that respect them:**

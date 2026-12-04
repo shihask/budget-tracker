@@ -7,7 +7,7 @@ import { fmt, localIso, localTime, round2, selectOnFocus } from '@/lib/utils'
 import { Glyph } from './Glyph'
 import { CategorySelect } from './CategorySelect'
 import { MasterSelect } from './MasterSelect'
-import { matchMasterByName, normalizeMasterName, isMasterTaggable, MASTER_TYPE_LABEL, findMasterMentioned, masterById } from '@/lib/masters'
+import { matchMasterByName, normalizeMasterName, isMasterTaggable, MASTER_TYPE_LABEL, findMasterMentioned, masterById, splitMerchantPhrase, stripMerchantMention } from '@/lib/masters'
 import { planPrefill, normalizeDescription, type Suggestion, type SuggestionRow } from '@/lib/quick-suggest'
 import { useQuickSuggestions } from '@/hooks/useQuickSuggestions'
 import { DescriptionSuggestions } from './DescriptionSuggestions'
@@ -52,7 +52,7 @@ function parseSmartInput(
   text: string,
   accounts: { id: string; name: string }[],
   categories: Category[]
-): { description: string; amount: number | null; accountId: string | null; categoryId: string | null } {
+): { description: string; amount: number | null; accountId: string | null; categoryId: string | null; merchant: string | null } {
   const tokens = text.trim().split(/\s+/)
   let amount: number | null = null
   let amountIdx = -1
@@ -72,12 +72,13 @@ function parseSmartInput(
     )
     if (match) { accountId = match.id; accountIdx = i; break }
   }
-  const descTokens = remaining
-    .filter((_, i) => i !== accountIdx)
-    .filter(t => !STRIP_WORDS.has(t.toLowerCase()))
+  // An explicit "at / @ / from <merchant>" is split off before filler words go,
+  // since "at" and "from" are themselves filler (masters.ts splitMerchantPhrase).
+  const { descTokens: beforeMerchant, merchant } = splitMerchantPhrase(remaining.filter((_, i) => i !== accountIdx))
+  const descTokens = beforeMerchant.filter(t => !STRIP_WORDS.has(t.toLowerCase()))
   const description = descTokens.join(' ')
   const categoryId = description ? guessCategory(description, categories) : null
-  return { description, amount, accountId, categoryId }
+  return { description, amount, accountId, categoryId, merchant }
 }
 
 interface FABProps { onClick: () => void }
@@ -252,6 +253,9 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   // A master the description names, offered as a pill; dismissed per sheet open.
   const [dismissedMentionId, setDismissedMentionId] = useState<string | null>(null)
   const [suggestedMasterId, setSuggestedMasterId] = useState<string | null>(null)
+  // The master smart input / voice set itself — replaceable as the text changes,
+  // unlike one the user picked (applyMerchantFromParse).
+  const autoMasterRef = useRef<string | null>(null)
   const initialDateRef = useRef('')
   // The time field opens on "now"; only a changed value is saved (see pickedTime).
   const initialTimeRef = useRef('')
@@ -424,6 +428,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setDescActive(-1)
       setDismissedMentionId(null)
       setSuggestedMasterId(null)
+      autoMasterRef.current = null
       initialDateRef.current = localIso(now)
       initialTimeRef.current = localTime(now)
       setTxType(initType)
@@ -536,16 +541,16 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
         ...(state.credit_cards || []).map(cc => ({ id: cc.id, name: cc.name })),
       ]
       const parsed = parseSmartInput(smartInput.trim(), allAccs, cats)
-      if (parsed.description) setValue('description', parsed.description, { shouldValidate: true })
+      const description = applyMerchantFromParse(smartInput.trim(), parsed.merchant, parsed.description)
+      if (description) setValue('description', description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
       // The preview row names only what was actually filled in.
       const accountId = accountTouchedRef.current ? null : parsed.accountId
       const categoryId = categoryTouchedRef.current ? null : parsed.categoryId
       if (accountId) setValue('from_account_id', accountId, { shouldValidate: true })
       if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
-      applyMasterFromName(parsed.description)
       setSmartParsed({
-        description: parsed.description,
+        description,
         amount: parsed.amount,
         accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
         categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
@@ -574,19 +579,16 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       aiJustParsed.current = true
       setCatSuggestions([])
       setAiSuggestion(null)
-      if (result.description) setValue('description', result.description, { shouldValidate: true })
+      const description = applyMerchantFromParse(text, result.merchant, result.description ?? '')
+      if (description) setValue('description', description, { shouldValidate: true })
       if (result.amount !== null) setValue('amount', result.amount, { shouldValidate: true })
       // A hand-picked account / category stays; the preview names only what was filled.
       const acc = !accountTouchedRef.current && result.account ? allAccs.find(a => a.name === result.account) : undefined
       if (acc) setValue('from_account_id', acc.id, { shouldValidate: true })
       const cat = !categoryTouchedRef.current && result.category ? catsRef.current.find(c => c.name === result.category) : undefined
       if (cat) setValue('category_id', cat.id, { shouldValidate: true })
-      // parseExpenseWithAI has no `merchant` field, but its description is the
-      // same cleaned payee name the receipt extractor produces, so the one
-      // matcher serves both without an Edge Function change.
-      applyMasterFromName(result.description)
       setSmartParsed({
-        description: result.description ?? '',
+        description,
         amount: result.amount ?? null,
         accountName: acc ? (result.account ?? null) : null,
         categoryName: cat ? (result.category ?? null) : null,
@@ -596,13 +598,13 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       const parsed = parseSmartInput(text, allAccs, cats)
       const accountId = accountTouchedRef.current ? null : parsed.accountId
       const categoryId = categoryTouchedRef.current ? null : parsed.categoryId
-      if (parsed.description) setValue('description', parsed.description, { shouldValidate: true })
+      const description = applyMerchantFromParse(text, parsed.merchant, parsed.description)
+      if (description) setValue('description', description, { shouldValidate: true })
       if (parsed.amount !== null) setValue('amount', parsed.amount, { shouldValidate: true })
       if (accountId) setValue('from_account_id', accountId, { shouldValidate: true })
       if (categoryId) setValue('category_id', categoryId, { shouldValidate: true })
-      applyMasterFromName(parsed.description)
       setSmartParsed({
-        description: parsed.description,
+        description,
         amount: parsed.amount,
         accountName: allAccs.find(a => a.id === accountId)?.name ?? null,
         categoryName: cats.find(c => c.id === categoryId)?.name ?? null,
@@ -632,6 +634,43 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
 
   /** `explicit`: the user tapped "tap to fill", so the receipt's category wins
    *  over one they picked by hand — and counts as their pick from then on. */
+  /** Smart input / voice → Who / where. Returns the description to use.
+   *
+   *  1. A merchant the parse named (the AI's `merchant`, or an "at …" phrase):
+   *     a saved one is set; a new one is OFFERED, by its own name — never the
+   *     whole sentence, and never created without a tap.
+   *  2. Otherwise a saved merchant the text names is set, and its name is taken
+   *     out of the description ("evening tea ul cyber park" → "evening tea").
+   *  3. Otherwise nothing — no offer built from the description.
+   *
+   *  A merchant the user picked by hand is never replaced. One this function set
+   *  itself may be: the local parse re-runs as the user keeps typing. */
+  const applyMerchantFromParse = (text: string, merchant: string | null, description: string): string => {
+    const setAuto = (id: string) => {
+      setMasterId(prev => {
+        if (prev && prev !== autoMasterRef.current) return prev
+        autoMasterRef.current = id
+        return id
+      })
+      setSuggestedMasterId(id)
+      setMasterOffer(null)
+    }
+    const userPicked = !!masterId && masterId !== autoMasterRef.current
+    if (merchant) {
+      const hit = matchMasterByName(state.masters, merchant)
+      if (hit) setAuto(hit.id)
+      else if (!userPicked) setMasterOffer(normalizeMasterName(merchant))
+      return description
+    }
+    const mentioned = findMasterMentioned(state.masters, text)
+    if (mentioned) {
+      setAuto(mentioned.id)
+      return stripMerchantMention(description, mentioned.name)
+    }
+    setMasterOffer(null)
+    return description
+  }
+
   const applyExtractionToForm = (result: AIReceiptExtraction, explicit = false) => {
     aiJustParsed.current = true
     setCatSuggestions([])
@@ -971,6 +1010,22 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   // A master a suggestion filled in. The Who / where field may be folded away in
   // More options, so it is shown by the description rather than set out of sight.
   const suggestedMaster = suggestedMasterId && suggestedMasterId === masterId ? masterById(state.masters, masterId) : null
+  // The "+ Add as a merchant" offer also lives inside More options; when that is
+  // folded away it is shown by the description instead, so it isn't missed.
+  const offerByDescription = !!masterOffer && !masterId && !offline && !effectiveShowAdvanced && isMasterTaggable(txType)
+  /** One tap from the user: save the offered name as a merchant and tag this entry. */
+  const addOfferedMaster = async () => {
+    if (!masterOffer) return
+    const created = await onAddMaster({
+      name: masterOffer,
+      type: MASTER_TYPES.MERCHANT,
+      phone: null,
+      notes: null,
+      category_id: null,
+      photo_url: null,
+    })
+    if (created) { setMasterId(created.id); setMasterOffer(null); setSuggestedMasterId(created.id) }
+  }
 
   // Share with Household — offered only with a household and a shareable form.
   // Derived, not reset by an effect: switching to a transfer / reimbursement /
@@ -1486,9 +1541,18 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 </div>
                 {/* Merchant from history (filled) or named in the description
                     (offered). Shown here because Who / where may be folded away. */}
-                {(suggestedMaster || mentionOffer) && (
+                {(suggestedMaster || mentionOffer || offerByDescription) && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-                    {suggestedMaster ? (
+                    {!suggestedMaster && !mentionOffer && offerByDescription ? (
+                      <button type="button" onClick={addOfferedMaster}
+                        style={{
+                          border: `1.5px dashed ${c.accent}`, background: c.accentSoft, color: c.accent,
+                          borderRadius: 999, padding: '3px 10px', cursor: 'pointer', maxWidth: '100%',
+                          font: '600 11.5px Plus Jakarta Sans', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }}>
+                        + Add "{masterOffer}" as a {MASTER_TYPE_LABEL[MASTER_TYPES.MERCHANT].toLowerCase()}
+                      </button>
+                    ) : suggestedMaster ? (
                       <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 999,
                         padding: '4px 6px 4px 10px', background: c.accentSoft, color: c.accent,
@@ -1746,17 +1810,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                     {masterOffer && !masterId && !offline && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          const created = await onAddMaster({
-                            name: masterOffer,
-                            type: MASTER_TYPES.MERCHANT,
-                            phone: null,
-                            notes: null,
-                            category_id: null,
-                            photo_url: null,
-                          })
-                          if (created) { setMasterId(created.id); setMasterOffer(null) }
-                        }}
+                        onClick={addOfferedMaster}
                         style={{
                           width: '100%', border: `1.5px dashed ${c.accent}`,
                           background: c.accentSoft, borderRadius: 10, padding: '8px 10px',

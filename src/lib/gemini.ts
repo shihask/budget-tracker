@@ -41,6 +41,9 @@ export type AIParsedExpense = {
   amount: number | null
   account: string | null
   category: string | null
+  /** Shop / place / person the text names ("UL Cyber Park"), never part of
+   *  `description`. null when none, or from an Edge Function that predates it. */
+  merchant: string | null
 }
 
 export async function parseExpenseWithAI(
@@ -74,6 +77,7 @@ export async function parseExpenseWithAI(
       amount: data.amount ?? null,
       account: data.account ?? null,
       category: data.category ?? null,
+      merchant: typeof data.merchant === 'string' && data.merchant.trim() ? data.merchant.trim() : null,
     }
   } catch (e) {
     console.error('[AI] parse failed:', e)
