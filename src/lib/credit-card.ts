@@ -1,6 +1,6 @@
 import type { CreditCard, Transaction, TransactionType } from '@/types'
 import { round2 } from '@/lib/utils'
-import { localYmd, clampedDay } from '@/lib/credit-card-cycles'
+import { localYmd, clampedDay, cutoffFor } from '@/lib/credit-card-cycles'
 
 // What raises a card's outstanding and so belongs on its statement. `transfer` is
 // a credit-card-to-bank cash advance (src/lib/card-transfer.ts) — every reader
@@ -16,7 +16,12 @@ export interface CreditCardBilling {
   totalOutstanding: number
   billedAmount: number
   unbilledAmount: number
+  /** The bank's date for the last statement — for display and due-date maths only. */
   lastBillDate: string
+  /** The last day that statement billed (`cutoffFor`): rows dated on or before it are billed, rows
+   *  after it unbilled. Anything that splits billed from unbilled by date compares against THIS,
+   *  never `lastBillDate` — they differ for a card that bills only through the day before. */
+  lastCutoffDate: string
   /** The next due day strictly after today — a calendar fact, not "when the outstanding bill is due".
    *  On the due day itself this is already next month's date; use `statementDueDate` for the bill. */
   nextDueDate: string
@@ -62,14 +67,16 @@ export function getCreditCardBilling(
   // for every timezone east of UTC (IST included). That shifted every date this returns, and — because
   // lastBillStr is compared against transaction_date below — also mis-split billed vs unbilled by a day.
   const lastBillStr = localYmd(lastBill)
+  const lastCutoffStr = localYmd(cutoffFor(card, lastBill))
 
-  // Reconstruct the statement amount at the last bill date by reversing all post-bill activity,
-  // while tracking payments and refunds made since — they settle that statement (fully or partially).
+  // Reconstruct the statement amount at the last cutoff by reversing all later activity, while
+  // tracking payments and refunds made since — they settle that statement (fully or partially).
+  // Same split as buildStatements' windows, so the two agree on billed vs unbilled.
   let balanceAtBill = card.current_balance
   let paidSinceBill = 0
   let refundedSinceBill = 0
   for (const t of transactions) {
-    if (t.credit_card_id !== card.id || t.transaction_date <= lastBillStr) continue
+    if (t.credit_card_id !== card.id || t.transaction_date <= lastCutoffStr) continue
     if (CC_CHARGE_TYPES.has(t.transaction_type)) {
       balanceAtBill -= t.amount
     } else if (t.transaction_type === 'credit_card_payment') {
@@ -96,6 +103,7 @@ export function getCreditCardBilling(
     billedAmount,
     unbilledAmount,
     lastBillDate: lastBillStr,
+    lastCutoffDate: lastCutoffStr,
     nextDueDate: localYmd(getNextDate(card.due_day, today)),
     statementDueDate: localYmd(getNextDate(card.due_day, lastBill)),
     nextBillDate: localYmd(getNextDate(card.bill_day, today)),

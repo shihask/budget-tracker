@@ -39,6 +39,7 @@ PWA, mobile-first, single-column layout (max ~720px on desktop)
 | Life Events, event tagging, "Mint noticed a life event" suggestions | `docs/claude/life-events.md` |
 | Expense reimbursements (netting, split anchors, card refunds) | `docs/claude/reimbursements.md` |
 | Credit card → bank transfer (cash advance + fee) | `docs/claude/card-to-bank.md` |
+| Card statements: statement date vs purchase cutoff, billed/unbilled split | `docs/claude/credit-card-statements.md` |
 | Recurring payments, `paid_through`, yearly commitments | `docs/claude/recurring.md` |
 | Mint CFO answers, Mint find | `docs/claude/mint.md` |
 | Transactions search beyond the window, statement email | `docs/claude/transactions.md` |

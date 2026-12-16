@@ -109,7 +109,7 @@ export function StatementsTab({ cards, history, loading, error, onRetry, onOpen 
                       {stmtDate(s.statementDate)} · due {stmtDate(s.dueDate, false)}
                     </div>
                     <div style={{ font: '600 10.5px Plus Jakarta Sans', color: c.muted, marginTop: 1 }}>
-                      {stmtPeriod(s.periodStart, s.statementDate)}
+                      {stmtPeriod(s.periodStart, s.periodEnd)}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>

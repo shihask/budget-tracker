@@ -137,8 +137,12 @@ export interface CreditCard {
   name: string
   last_four: string | null
   credit_limit: number
+  /** Display mirror of the derived cycle start (`cycleStartDayFor`); never read by billing maths. */
   cycle_start_day: number
   bill_day: number
+  /** false = the statement dated bill_day bills only through the day before (Axis). See
+   *  docs/claude/credit-card-statements.md. Absent on a stale row → treated as true. */
+  statement_includes_bill_day: boolean
   due_day: number
   current_balance: number
   is_active: boolean

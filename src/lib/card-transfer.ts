@@ -98,12 +98,12 @@ export function validateCardTransfer(input: CardTransferInput, state: Pick<AppSt
 }
 
 /** Card-to-bank principal on this card that is not billed yet: transfers dated
- *  after the last statement — the same `> lastBillDate` split getCreditCardBilling uses. */
-export function unbilledAdvancePrincipal(card: Pick<CreditCard, 'id'>, txns: Transaction[], billing: Pick<CreditCardBilling, 'lastBillDate'>): number {
+ *  after the last statement's cutoff — the same `> lastCutoffDate` split getCreditCardBilling uses. */
+export function unbilledAdvancePrincipal(card: Pick<CreditCard, 'id'>, txns: Transaction[], billing: Pick<CreditCardBilling, 'lastCutoffDate'>): number {
   let paise = 0
   for (const t of txns) {
     if (t.credit_card_id !== card.id || !isCardToBankTransfer(t)) continue
-    if (t.transaction_date <= billing.lastBillDate) continue
+    if (t.transaction_date <= billing.lastCutoffDate) continue
     paise += toPaise(t.amount)
   }
   return fromPaise(paise)
@@ -125,7 +125,7 @@ export function unbilledAdvancePrincipal(card: Pick<CreditCard, 'id'>, txns: Tra
  * Once the statement generates, the principal is billed, R drops to 0 and the
  * existing billed-bill event carries it.
  */
-export function unbilledCardAdvance(card: Pick<CreditCard, 'id'>, txns: Transaction[], billing: Pick<CreditCardBilling, 'lastBillDate' | 'unbilledAmount'>): number {
+export function unbilledCardAdvance(card: Pick<CreditCard, 'id'>, txns: Transaction[], billing: Pick<CreditCardBilling, 'lastCutoffDate' | 'unbilledAmount'>): number {
   const principal = toPaise(unbilledAdvancePrincipal(card, txns, billing))
   const unbilled = Math.max(0, toPaise(billing.unbilledAmount))
   return fromPaise(Math.min(principal, unbilled))

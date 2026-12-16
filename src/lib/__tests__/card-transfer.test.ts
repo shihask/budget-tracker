@@ -61,7 +61,7 @@ const bankSpend = (date: string, amount: number) =>
 
 const card = (o: Partial<CreditCard> = {}): CreditCard => ({
   id: AXIS, name: 'Axis Visa CC', last_four: '1234', credit_limit: 50000, cycle_start_day: 16,
-  bill_day: 15, due_day: 5, current_balance: 10000, is_active: true, ...o,
+  bill_day: 15, statement_includes_bill_day: true, due_day: 5, current_balance: 10000, is_active: true, ...o,
 })
 
 function makeState(o: { bank?: number; cards?: CreditCard[]; txns?: Transaction[]; settings?: Partial<AppState['settings']>; accounts?: AppState['accounts']; days?: number } = {}): AppState {

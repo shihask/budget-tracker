@@ -2,7 +2,7 @@ import { ArrowRightLeft, ReceiptText } from 'lucide-react'
 import { useTheme } from '@/lib/theme-context'
 import { fmt } from '@/lib/utils'
 import { getCreditCardBilling } from '@/lib/credit-card'
-import { currentStatementPeriod, localYmd } from '@/lib/credit-card-cycles'
+import { currentStatementPeriod, localYmd, openCycleStart } from '@/lib/credit-card-cycles'
 import { colorFor } from '@/lib/credit-card-colors'
 import { STATEMENT_STATUS_LABEL, statementPillStyle, stmtDate, stmtPeriod } from './creditCardStatus'
 import type { AppState, CreditCard } from '@/types'
@@ -53,6 +53,8 @@ export function CreditCardTile({ card, state, expanded, onToggle, onPay, onTrans
   const daysUntilDue = getDaysUntil(card.due_day)
   const isUrgent = daysUntilDue <= 5
   const billing = getCreditCardBilling(card, state.transactions)
+  // Day-of-month the open cycle began — derived from the cutoff, not the stored cycle_start_day.
+  const cycleStartDay = Number(openCycleStart(card).slice(8, 10))
 
   const manageBtn: React.CSSProperties = {
     flex: 1, background: c.surface, border: `1px solid ${c.faint}`, borderRadius: 10,
@@ -140,7 +142,7 @@ export function CreditCardTile({ card, state, expanded, onToggle, onPay, onTrans
             <div style={{ flex: 1, background: c.surface, borderRadius: 10, padding: '8px 10px' }}>
               <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Unbilled</div>
               <div style={{ font: '700 15px Plus Jakarta Sans', color: c.ink, marginTop: 2 }}>{fmt(billing.unbilledAmount)}</div>
-              <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, marginTop: 1 }}>since {card.bill_day}th</div>
+              <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, marginTop: 1 }}>since {cycleStartDay}th</div>
             </div>
           </div>
 
@@ -175,7 +177,7 @@ export function CreditCardTile({ card, state, expanded, onToggle, onPay, onTrans
             </div>
             <div style={{ flex: 1, background: c.surface, borderRadius: 10, padding: '8px 10px' }}>
               <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Cycle</div>
-              <div style={{ font: '700 13px Plus Jakarta Sans', color: c.ink, marginTop: 2 }}>{card.cycle_start_day}th</div>
+              <div style={{ font: '700 13px Plus Jakarta Sans', color: c.ink, marginTop: 2 }}>{cycleStartDay}th</div>
               <div style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, marginTop: 1 }}>start day</div>
             </div>
           </div>
@@ -208,7 +210,7 @@ export function CreditCardTile({ card, state, expanded, onToggle, onPay, onTrans
                 </div>
                 <div style={{ font: '700 13px Plus Jakarta Sans', color: c.ink }}>{stmtDate(period.statementDate)}</div>
                 <div style={{ font: '600 10.5px Plus Jakarta Sans', color: c.muted, marginTop: 1 }}>
-                  {stmtPeriod(period.periodStart, period.statementDate)} · due {stmtDate(period.dueDate, false)}
+                  {stmtPeriod(period.periodStart, period.periodEnd)} · due {stmtDate(period.dueDate, false)}
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                   {([

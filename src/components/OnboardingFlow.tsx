@@ -5,6 +5,7 @@ import { FeatureOnboarding, type CardDraft } from './FeatureOnboarding'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import type { CreditCard, IncomePattern, Settings } from '@/types'
 import { DEFAULT_BILL_DAY, DEFAULT_DUE_DAY } from '@/lib/credit-card'
+import { cycleStartDayFor } from '@/lib/credit-card-cycles'
 import { INCOME_PATTERN_OPTIONS, suggestBudgetByIncomePattern } from '@/lib/income-pattern'
 import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpression'
 import { round2, selectOnFocus } from '@/lib/utils'
@@ -188,10 +189,11 @@ export function OnboardingFlow({ onAddAccount, onUpdateSettings, onAddCreditCard
           name: card.name.trim(),
           last_four: null,
           credit_limit: round2(evaluateAmountExpression(card.credit_limit) ?? 0),
-          // Not read by statement math; shown on the card. The cycle opens the day after the bill.
-          cycle_start_day: billDay % 31 + 1,
+          // Onboarding doesn't ask; the bank default (bill date billed). Changeable in Edit card.
+          cycle_start_day: cycleStartDayFor({ bill_day: billDay, statement_includes_bill_day: true }),
           bill_day: billDay,
           due_day: parseInt(card.due_day) || DEFAULT_DUE_DAY,
+          statement_includes_bill_day: true,
           current_balance: round2(evaluateAmountExpression(card.outstanding) ?? 0),
         })
       } catch (_) {}

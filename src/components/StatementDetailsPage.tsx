@@ -296,7 +296,7 @@ export function StatementDetailsPage({ state, card, statements, initialStatement
             {statement ? `Statement · ${stmtDate(statement.statementDate)}` : 'Unbilled spend'}
           </div>
           <div style={{ font: '600 11.5px Plus Jakarta Sans', color: c.muted, marginTop: 2 }}>
-            {stmtPeriod(cycle.periodStart, cycle.statementDate)}
+            {stmtPeriod(cycle.periodStart, cycle.periodEnd)}
           </div>
           <div style={{ font: '800 30px Plus Jakarta Sans', color: c.ink, letterSpacing: '-0.03em', marginTop: 12 }}>
             {fmt(cycle.amount)}

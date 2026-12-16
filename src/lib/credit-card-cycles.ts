@@ -26,7 +26,10 @@ export interface Statement {
   cardName: string
   /** Inclusive first day of the billing window. */
   periodStart: string
-  /** The day the statement is generated — the window's last day, inclusive. */
+  /** The window's last day, inclusive — the purchase cutoff (`cutoffFor`). Equals `statementDate`
+   *  unless the card bills only through the day before its statement date. */
+  periodEnd: string
+  /** The day the bank generates the statement — the date it prints. Due dates count from here. */
   statementDate: string
   dueDate: string
   /** Gross spend in the window. */
@@ -78,6 +81,30 @@ function dueDateFor(stmt: Date, dueDay: number): Date {
   return clampedDay(stmt.getFullYear(), stmt.getMonth() + 1, dueDay)
 }
 
+/** Whether a row dated on the statement date belongs to that statement. Absent (a row cached
+ *  before the column existed) means yes — the original behaviour. */
+function includesBillDay(card: Pick<CreditCard, 'statement_includes_bill_day'>): boolean {
+  return card.statement_includes_bill_day !== false
+}
+
+/**
+ * The last day a statement generated on `stmtDate` bills — THE cutoff rule, used by every window
+ * here and by getCreditCardBilling. Rows carry a date, not a time, so the whole calendar day goes
+ * one way: with `statement_includes_bill_day` off, everything dated on the statement date —
+ * purchases, refunds, adjustments, payments — belongs to the next statement.
+ * See docs/claude/credit-card-statements.md.
+ */
+export function cutoffFor(card: Pick<CreditCard, 'statement_includes_bill_day'>, stmtDate: Date): Date {
+  return includesBillDay(card) ? stmtDate : addDaysLocal(stmtDate, -1)
+}
+
+/** The day-of-month a cycle opens on, for the card form to keep `cycle_start_day` in step. Display
+ *  only: a clamped month (bill_day 31 in April) opens on a different day, so screens read the
+ *  computed `periodStart` instead. */
+export function cycleStartDayFor(card: Pick<CreditCard, 'bill_day' | 'statement_includes_bill_day'>): number {
+  return includesBillDay(card) ? (card.bill_day % 31) + 1 : card.bill_day
+}
+
 /** Spend and reconciliation totals for one card's rows in an inclusive date window. Split rather than
  *  one running total, so the details footer can show Purchases + Adjustments = Total without
  *  recomputing anything. Shared by past statements and the open unbilled cycle. */
@@ -104,11 +131,11 @@ function sumWindow(mine: Transaction[], start: string, end: string): { purchases
  * `getCreditCardBilling`, which reconstructs backwards from today's `current_balance` and therefore
  * cannot be replayed for a past date.
  *
- * Windows are contiguous and half-open — `(previous statement date, this statement date]` — so every
- * transaction lands in exactly one statement. `card.cycle_start_day` is intentionally not used to
- * define the window: when it disagrees with `bill_day + 1` (nothing validates that it doesn't) it
- * would open gaps or overlaps, and money disappearing from a statement is worse than a field going
- * unread. It stays a display value, as it was before.
+ * Windows are contiguous and half-open — `(previous cutoff, this cutoff]`, the cutoff being the
+ * statement date or the day before it (`cutoffFor`) — so every transaction lands in exactly one
+ * statement. `card.cycle_start_day` is intentionally not used to
+ * define the window: a stored start day could disagree with the cutoff and open gaps or overlaps.
+ * It is a derived mirror (`cycleStartDayFor`), written by the card form and read by nothing here.
  */
 export function buildStatements(
   card: CreditCard,
@@ -146,14 +173,14 @@ function cyclesSpanning(card: CreditCard, mine: Transaction[], today: Date): num
   )
 
   // Walk back from the last statement while the earliest row still sits in an older window. A window
-  // is (previous statement, this statement], so the row is older exactly when it is <= the previous date.
+  // is (previous cutoff, this cutoff], so the row is older exactly when it is <= the previous cutoff.
   let months = 1
   if (earliest !== null) {
     const [y, m, d] = lastBill.split('-').map(Number)
     let cursor = new Date(y, m - 1, d)
     while (months < STATEMENT_ARCHIVE_CYCLES) {
       const prev = clampedDay(cursor.getFullYear(), cursor.getMonth() - 1, card.bill_day)
-      if (earliest > localYmd(prev)) break
+      if (earliest > localYmd(cutoffFor(card, prev))) break
       months++
       cursor = prev
     }
@@ -197,16 +224,17 @@ function statementWindowsWithCredits(
     // The window opens the day after the previous statement. For the oldest one there is no previous
     // statement in range, so it opens one cycle back — anything older is outside the fetch window.
     const prev = i > 0 ? dates[i - 1] : clampedDay(stmtDate.getFullYear(), stmtDate.getMonth() - 1, card.bill_day)
-    const startDate = addDaysLocal(prev, 1)
-    const periodStart = localYmd(startDate)
+    const periodStart = localYmd(addDaysLocal(cutoffFor(card, prev), 1))
+    const periodEnd = localYmd(cutoffFor(card, stmtDate))
     const statementDate = localYmd(stmtDate)
 
-    const { purchases, adjustments } = sumWindow(mine, periodStart, statementDate)
+    const { purchases, adjustments } = sumWindow(mine, periodStart, periodEnd)
 
     return {
       cardId: card.id,
       cardName: card.name,
       periodStart,
+      periodEnd,
       statementDate,
       dueDate: localYmd(dueDateFor(stmtDate, card.due_day)),
       amount: Math.max(0, round2(purchases + adjustments)),
@@ -257,8 +285,9 @@ function allocateCredits(statements: Statement[], mine: Transaction[]): Map<stri
   const unabsorbed = new Map<string, number>()
   for (const cr of credits) {
     for (const st of statements) {
-      // Oldest first, so once one was generated on/after the credit, every later one was too.
-      if (cr.left <= 0 || cr.date <= st.statementDate) break
+      // A credit settles only statements whose window closed before it. Oldest first, so once one
+      // closed on/after the credit's date, every later one did too.
+      if (cr.left <= 0 || cr.date <= st.periodEnd) break
       const owing = round2(st.amount - st.paid)
       if (owing <= 0) continue
       const take = Math.min(cr.left, owing)
@@ -269,7 +298,7 @@ function allocateCredits(statements: Statement[], mine: Transaction[]): Map<stri
       if (st.amount - st.paid <= 0.01) st.paidOn = cr.date
     }
     if (cr.kind !== 'refund' || cr.left <= 0) continue
-    const home = statements.find(st => cr.date >= st.periodStart && cr.date <= st.statementDate)
+    const home = statements.find(st => cr.date >= st.periodStart && cr.date <= st.periodEnd)
     if (home) {
       home.adjustments = round2(home.adjustments - cr.left)
       home.amount = Math.max(0, round2(home.purchases + home.adjustments))
@@ -292,7 +321,7 @@ function allocateCredits(statements: Statement[], mine: Transaction[]): Map<stri
  * Bounds match buildStatements exactly — inclusive at both ends.
  */
 export function getStatementTransactions(
-  statement: Pick<Statement, 'cardId' | 'periodStart' | 'statementDate'>,
+  statement: Pick<Statement, 'cardId' | 'periodStart' | 'periodEnd'>,
   txns: Transaction[],
 ): Transaction[] {
   return txns
@@ -300,7 +329,7 @@ export function getStatementTransactions(
       t.credit_card_id === statement.cardId &&
       CC_CHARGE_TYPES.has(t.transaction_type) &&
       t.transaction_date >= statement.periodStart &&
-      t.transaction_date <= statement.statementDate,
+      t.transaction_date <= statement.periodEnd,
     )
     .sort((a, b) =>
       b.transaction_date.localeCompare(a.transaction_date) ||
@@ -329,15 +358,23 @@ export function buildAllStatements(
 export function currentStatementPeriod(
   card: CreditCard,
   today: Date = new Date(),
-): { periodStart: string; statementDate: string; dueDate: string } {
+): { periodStart: string; periodEnd: string; statementDate: string; dueDate: string } {
   let lastBill = clampedDay(today.getFullYear(), today.getMonth(), card.bill_day)
   if (lastBill > today) lastBill = clampedDay(today.getFullYear(), today.getMonth() - 1, card.bill_day)
   const prev = clampedDay(lastBill.getFullYear(), lastBill.getMonth() - 1, card.bill_day)
   return {
-    periodStart: localYmd(addDaysLocal(prev, 1)),
+    periodStart: localYmd(addDaysLocal(cutoffFor(card, prev), 1)),
+    periodEnd: localYmd(cutoffFor(card, lastBill)),
     statementDate: localYmd(lastBill),
     dueDate: localYmd(dueDateFor(lastBill, card.due_day)),
   }
+}
+
+/** First day of the open (unbilled) cycle — the day after the last statement's cutoff. What the
+ *  tile shows as the cycle start and "unbilled since", so neither can drift from the windows. */
+export function openCycleStart(card: CreditCard, today: Date = new Date()): string {
+  const [y, m, d] = currentStatementPeriod(card, today).periodEnd.split('-').map(Number)
+  return localYmd(new Date(y, m - 1, d + 1))
 }
 
 /** The open cycle — spend since the last statement that the next one will bill. Deliberately not a
@@ -345,9 +382,11 @@ export function currentStatementPeriod(
  *  typing it as one would let a Pay button read a meaningless `remaining`. */
 export interface UnbilledCycle {
   cardId: string
-  /** Day after the last generated statement. */
+  /** Day after the last statement's cutoff. */
   periodStart: string
-  /** The upcoming statement date — the window's inclusive end, same convention as `Statement`. */
+  /** The upcoming statement's cutoff — the window's inclusive end, same convention as `Statement`. */
+  periodEnd: string
+  /** The upcoming statement date (the bank's). */
   statementDate: string
   dueDate: string
   amount: number
@@ -367,21 +406,23 @@ export function buildUnbilledCycle(
   const [y, m, d] = last.statementDate.split('-').map(Number)
   const lastBill = new Date(y, m - 1, d)
   const nextBill = clampedDay(lastBill.getFullYear(), lastBill.getMonth() + 1, card.bill_day)
-  const periodStart = localYmd(addDaysLocal(lastBill, 1))
+  const periodStart = localYmd(addDaysLocal(cutoffFor(card, lastBill), 1))
+  const periodEnd = localYmd(cutoffFor(card, nextBill))
   const statementDate = localYmd(nextBill)
   const mine = txns.filter(t => t.credit_card_id === card.id)
-  const { purchases, adjustments: reconciled } = sumWindow(mine, periodStart, statementDate)
+  const { purchases, adjustments: reconciled } = sumWindow(mine, periodStart, periodEnd)
   // A refund posted this cycle goes to the billed statements first; only the rest nets off here.
   const { unabsorbedRefunds } = statementWindowsWithCredits(card, mine, cyclesSpanning(card, mine, today), today)
   let adjustments = reconciled
   for (const t of mine) {
-    if (t.transaction_date >= periodStart && t.transaction_date <= statementDate) {
+    if (t.transaction_date >= periodStart && t.transaction_date <= periodEnd) {
       adjustments -= unabsorbedRefunds.get(t.id) ?? 0
     }
   }
   return {
     cardId: card.id,
     periodStart,
+    periodEnd,
     statementDate,
     dueDate: localYmd(dueDateFor(nextBill, card.due_day)),
     amount: Math.max(0, round2(purchases + adjustments)),

@@ -2680,14 +2680,15 @@ export function useSupabaseData(userId: string) {
     const totalDiff = actualBalance - card.current_balance
     const newTxns: Transaction[] = []
 
-    // Billed adjustment — dated on last bill date so it falls in billed period
+    // Billed adjustment — dated on the last statement's cutoff so it falls in the billed period. Not
+    // lastBillDate: on a card that bills only through the day before, that date is already unbilled.
     let billedDiff = 0
     if (newBilled !== undefined) {
       const billing = getCreditCardBilling(card, stateRef.current.transactions)
       billedDiff = newBilled - billing.billedAmount
       if (Math.abs(billedDiff) > 0.01) {
         const { data, error } = await supabase.rpc('mp_execute_transaction', {
-          p_user_id: userId, p_transaction_date: billing.lastBillDate,
+          p_user_id: userId, p_transaction_date: billing.lastCutoffDate,
           p_description: `${card.name} Billed Adjustment`,
           p_amount: Math.abs(billedDiff),
           p_transaction_type: 'cc_balance_adjustment',

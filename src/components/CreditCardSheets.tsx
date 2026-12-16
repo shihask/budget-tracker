@@ -6,6 +6,7 @@ import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpre
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { BottomSheet, HelpText, HelpToggle } from './BottomSheet'
 import { getCreditCardBilling, DEFAULT_BILL_DAY, DEFAULT_DUE_DAY } from '@/lib/credit-card'
+import { cycleStartDayFor } from '@/lib/credit-card-cycles'
 import { CardTransferSheet } from '@/features/credit-cards/components/CardTransferSheet'
 import type { CardTransferSave } from '@/lib/card-transfer'
 import type { AppState, CreditCard } from '@/types'
@@ -58,15 +59,16 @@ type CardForm = {
   name: string
   last_four: string
   credit_limit: string
-  cycle_start_day: string
   bill_day: string
   due_day: string
+  statement_includes_bill_day: boolean
   current_balance: string
 }
 
 const EMPTY_FORM: CardForm = {
-  name: '', last_four: '', credit_limit: '', cycle_start_day: '1',
-  bill_day: String(DEFAULT_BILL_DAY), due_day: String(DEFAULT_DUE_DAY), current_balance: '0',
+  name: '', last_four: '', credit_limit: '',
+  bill_day: String(DEFAULT_BILL_DAY), due_day: String(DEFAULT_DUE_DAY),
+  statement_includes_bill_day: true, current_balance: '0',
 }
 
 /**
@@ -132,9 +134,9 @@ export function useCreditCardSheets(p: Params): FullApi {
     setForm({
       name: card.name, last_four: card.last_four || '',
       credit_limit: String(card.credit_limit),
-      cycle_start_day: String(card.cycle_start_day),
       bill_day: String(card.bill_day),
       due_day: String(card.due_day),
+      statement_includes_bill_day: card.statement_includes_bill_day !== false,
       current_balance: String(round2(card.current_balance)),
     })
     setSheetOpen(true)
@@ -168,13 +170,16 @@ export function useCreditCardSheets(p: Params): FullApi {
     if (!full) return
     if (!form.name.trim() || !form.credit_limit || evaluateAmountExpression(form.credit_limit) === null) return
     setSaving(true)
+    const billDay = parseInt(form.bill_day) || DEFAULT_BILL_DAY
     const payload = {
       name: form.name.trim(),
       last_four: form.last_four || null,
       credit_limit: round2(evaluateAmountExpression(form.credit_limit) ?? 0),
-      cycle_start_day: parseInt(form.cycle_start_day) || 1,
-      bill_day: parseInt(form.bill_day) || DEFAULT_BILL_DAY,
+      // Derived, never typed: kept in step with the cutoff rule so the column can't disagree with it.
+      cycle_start_day: cycleStartDayFor({ bill_day: billDay, statement_includes_bill_day: form.statement_includes_bill_day }),
+      bill_day: billDay,
       due_day: parseInt(form.due_day) || DEFAULT_DUE_DAY,
+      statement_includes_bill_day: form.statement_includes_bill_day,
       current_balance: round2(evaluateAmountExpression(form.current_balance) ?? 0),
     }
     try {
@@ -334,14 +339,6 @@ export function useCreditCardSheets(p: Params): FullApi {
         <div style={{ display: 'flex', gap: 8 }}>
           <div style={{ flex: 1 }}>
             <label style={lbl}>
-              Cycle Start
-              <InfoIcon id="cycle" text="The day your billing cycle begins each month. E.g. if your cycle is 16th to 15th, enter 16." />
-            </label>
-            <HelpText>Day of the month when your billing cycle starts.</HelpText>
-            <input type="number" inputMode="numeric" onFocus={e => e.target.select()} value={form.cycle_start_day} onChange={e => setForm(f => ({ ...f, cycle_start_day: e.target.value }))} min="1" max="31" style={inp} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <label style={lbl}>
               Bill Date
               <InfoIcon id="bill" text="The date your statement is generated each month. Your total spend up to this date becomes the bill amount." />
             </label>
@@ -357,6 +354,39 @@ export function useCreditCardSheets(p: Params): FullApi {
             <input type="number" inputMode="numeric" onFocus={e => e.target.select()} value={form.due_day} onChange={e => setForm(f => ({ ...f, due_day: e.target.value }))} min="1" max="31" style={inp} />
           </div>
         </div>
+        {(() => {
+          const billDay = parseInt(form.bill_day) || DEFAULT_BILL_DAY
+          const dayBefore = billDay === 1 ? 'last day of the previous month' : `${billDay - 1}th`
+          const saved = editingId ? cards.find(cd => cd.id === editingId) : undefined
+          const changed = !!saved && (saved.statement_includes_bill_day !== false) !== form.statement_includes_bill_day
+          return (
+            <div style={{ background: c.surface2, borderRadius: 14, padding: '12px 14px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: 'block', font: '700 13px Plus Jakarta Sans', color: c.ink }}>Statement includes purchases made on the bill date</span>
+                  <span style={{ display: 'block', font: '500 12px Plus Jakarta Sans', color: c.muted, marginTop: 2, lineHeight: 1.45 }}>
+                    {form.statement_includes_bill_day
+                      ? `Purchases dated the ${billDay}th go on that day's statement. Turn off if your bank's statement dated the ${billDay}th only covers purchases up to the ${dayBefore}.`
+                      : `The statement dated the ${billDay}th covers purchases up to the ${dayBefore}. Anything dated the ${billDay}th goes to the next statement.`}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={form.statement_includes_bill_day}
+                  onChange={e => setForm(f => ({ ...f, statement_includes_bill_day: e.target.checked }))}
+                  aria-label="Statement includes purchases made on the bill date"
+                  style={{ width: 20, height: 20, accentColor: c.accent, cursor: 'pointer', flexShrink: 0 }}
+                />
+              </label>
+              {changed && (
+                <div style={{ font: '600 12px Plus Jakarta Sans', color: c.warn, marginTop: 8, lineHeight: 1.45 }}>
+                  Changing this recalculates which statement past purchases and payments belong to. Check the billed amount against your bank afterwards.
+                </div>
+              )}
+            </div>
+          )
+        })()}
         {!editingId ? (
           <div>
             <label style={lbl}>
