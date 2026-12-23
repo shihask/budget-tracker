@@ -30,6 +30,7 @@ import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
 import { computeChallenge } from '@/lib/challenge'
+import { mentionsSavingsChallenge, challengeMintFacts } from '@/features/savings-challenge/lib/mint-context'
 import { getStrategyPcts, getCategoryBucket } from './BudgetStrategyCard'
 import { getCreditCardBilling } from '@/lib/credit-card'
 import { getMovementClass, type MovementClass } from '@/lib/money-movement'
@@ -368,6 +369,8 @@ const CTX_LIMITS = {
 
 function classifyContextIntent(text: string): ContextIntent {
   const q = text.toLowerCase()
+  // Before the budget rule: there, a bare "challenge" means the daily spending challenge.
+  if (mentionsSavingsChallenge(q)) return 'goals'
   if (/\b(invest|sip|mutual fund|portfolio|gold|chit|kuri|ppf|nps|rd|fd|fixed deposit|recurring deposit)\b/.test(q)) return 'investments'
   if (/\b(goal|target|save for|saving up|wedding|trip|house|plan for)\b/.test(q)) return 'goals'
   if (/\b(who owes|owe me|lent to|borrowed from|cc bill|outstanding dues?)\b/.test(q)) return 'borrowings'
@@ -828,7 +831,10 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
         const pct = g.goal_amount > 0 ? Math.round((g.current_saved / g.goal_amount) * 100) : 0
         // A savings challenge may have no deadline (target_date null).
         const tDate = g.target_date ? new Date(g.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : null
-        return `${g.name}(${g.goal_type}) ${pct}% · ₹${g.current_saved.toLocaleString()}/${g.goal_amount.toLocaleString()}${tDate ? ` by ${tDate}` : ', no deadline'}`
+        const base = `${g.name}(${g.goal_type}) ${pct}% · ₹${g.current_saved.toLocaleString()}/${g.goal_amount.toLocaleString()}${tDate ? ` by ${tDate}` : ', no deadline'}`
+        return g.goal_type === 'savings_challenge'
+          ? `${base} · ${challengeMintFacts(g, state.goal_contributions ?? [], localIso(new Date()))}`
+          : base
       }).join(' | ')}`)
     }
   }
