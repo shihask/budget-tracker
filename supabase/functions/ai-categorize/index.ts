@@ -1179,15 +1179,17 @@ Rules:
 
       const currentYear = new Date().getFullYear()
       const extractPrompt = `Extract payment details from this photo. Return strict JSON only, no markdown:
-{"description":null,"amount":null,"transaction_date":null,"category":null,"confidence":"low"}
+{"description":null,"items":[],"amount":null,"transaction_date":null,"time":null,"category":null,"confidence":"low"}
 
 This can be EITHER a printed/physical receipt or invoice, OR a screenshot of a payment app's transaction confirmation screen (Google Pay, PhonePe, Paytm, other UPI apps, net banking, bank apps, etc.) — both are equally valid, treat a payment-app screenshot exactly like a receipt.
 
 - description: short, customer-friendly merchant/payee name. On a paper receipt this is the store name at the top (e.g. "DMart", not "DMART RETAIL LTD. STORE 0054"). On a payment-app screenshot this is who the money was PAID TO — usually labeled "To:", "Paid to", or shown next to a "Pay again"-style button (e.g. "DAYA DISCOUNT HYPER PHARMA"). Never use the payer's own name (often labeled "From:") as the description. null if unreadable.
-- amount: the actual amount paid. On a paper receipt, prefer "Grand Total"/"Amount Paid" over a Subtotal/GST/Discount/Round Off line. On a payment-app screenshot this is usually the large prominent number near the top (e.g. "₹71"). Ignore currency symbols/commas, return the plain number only (e.g. "₹1,250.50" → 1250.50). If genuinely ambiguous, return null and confidence "low" rather than guessing.
-- transaction_date: the date (and time, if shown) of the purchase/payment, as YYYY-MM-DD. Payment-app screenshots often show it as e.g. "18 Jul 2026, 7:53pm" — convert that to date-only YYYY-MM-DD. If year is missing, assume ${currentYear}. null if illegible.
+- items: what was bought, as a list of short readable names in sentence case, at most 8, in printed order (e.g. ["Tea","Idly","Egg puffs"]). Leave out quantities, prices, sizes/weights, item codes, taxes, discounts and service charges. On a payment-app screenshot, or when no item lines are readable, return [].
+- amount: the actual amount paid. On a paper receipt, prefer "Grand Total"/"Amount Paid"/"Net Amount" over a Subtotal/GST/Discount/Round Off line — but when the only totals printed are "Sub Total" and/or "Total" and they agree (common on small canteen bills with no tax lines), that IS the amount paid and is not ambiguous. On a payment-app screenshot this is usually the large prominent number near the top (e.g. "₹71"). Ignore currency symbols/commas, return the plain number only (e.g. "₹1,250.50" → 1250.50). If genuinely ambiguous, return null and confidence "low" rather than guessing.
+- transaction_date: the date (and time, if shown) of the purchase/payment, as YYYY-MM-DD. Payment-app screenshots often show it as e.g. "18 Jul 2026, 7:53pm" — convert that to date-only YYYY-MM-DD. Indian receipts write dates day first: "21-12-2026" and "21/12/26" are 2026-12-21, never month first. If year is missing, assume ${currentYear}. null if illegible.
+- time: the time of the purchase/payment in 24-hour HH:MM (e.g. "10:44 am" → "10:44", "7:53pm" → "19:53"), or null if none is printed.
 - category: exact name from this list, or "NEW: <name> | <group>" if none fit, or null if unsure.
-- confidence: return "high" ONLY if merchant/payee, amount, AND date are all clearly readable and internally consistent. Return "low" if any of them are blurry, ambiguous, guessed, or inconsistent — prefer "low" whenever in doubt. A failed/pending payment (not "Completed"/"Success") should also lower confidence.
+- confidence: return "high" ONLY if merchant/payee, amount, AND date are all clearly readable and internally consistent (items and time do not affect it). Return "low" if any of them are blurry, ambiguous, guessed, or inconsistent — prefer "low" whenever in doubt. A failed/pending payment (not "Completed"/"Success") should also lower confidence.
 
 Categories: ${(categoryNames ?? []).join(', ') || 'none'}
 Groups (for NEW only): ${(groupNames ?? []).filter((g: string) => g !== 'Income' && g !== 'Transfer').join(', ')}
@@ -1219,7 +1221,8 @@ Only return all nulls and confidence "low" if this is clearly neither a receipt 
           // cut off mid-thought by max_tokens before ever reaching the JSON. Disable
           // reasoning entirely since it's unnecessary for structured extraction.
           reasoning_effort: 'none',
-          max_tokens: 300,
+          // Room for the items list on top of the other fields.
+          max_tokens: 500,
           temperature: 0,
         }),
       })
@@ -1241,7 +1244,7 @@ Only return all nulls and confidence "low" if this is clearly neither a receipt 
         ? extractRaw.split('</think>').pop() ?? extractRaw
         : extractRaw
 
-      let extractParsed: { description?: string; amount?: unknown; transaction_date?: string; category?: string; confidence?: string } = {}
+      let extractParsed: { description?: string; items?: unknown; amount?: unknown; transaction_date?: string; time?: unknown; category?: string; confidence?: string } = {}
       try {
         const jsonMatch = extractAfterThink.match(/\{[\s\S]*\}/)
         if (jsonMatch) extractParsed = JSON.parse(jsonMatch[0])
@@ -1277,6 +1280,22 @@ Only return all nulls and confidence "low" if this is clearly neither a receipt 
         if (candidate <= tomorrow) validDate = extractParsed.transaction_date
       }
 
+      // Untrusted model output: strings only, short, at most 8. The client turns
+      // these into the description (src/lib/receipt.ts).
+      const validItems: string[] = Array.isArray(extractParsed.items)
+        ? extractParsed.items
+            .filter((i: unknown): i is string => typeof i === 'string')
+            .map((i: string) => i.replace(/\s+/g, ' ').trim())
+            .filter((i: string) => i.length > 0 && i.length <= 60)
+            .slice(0, 8)
+        : []
+
+      let validTime: string | null = null
+      if (typeof extractParsed.time === 'string') {
+        const m = extractParsed.time.trim().match(/^(\d{1,2}):(\d{2})$/)
+        if (m && Number(m[1]) < 24 && Number(m[2]) < 60) validTime = `${m[1].padStart(2, '0')}:${m[2]}`
+      }
+
       let extractCategory: string | null = null
       let extractSuggestion: { name: string; group: string } | null = null
       const rawCategory = (extractParsed.category ?? '').trim()
@@ -1298,8 +1317,10 @@ Only return all nulls and confidence "low" if this is clearly neither a receipt 
         JSON.stringify({
           description: validDescription,
           merchant: validDescription,
+          items: validItems,
           amount: validAmount,
           transaction_date: validDate,
+          time: validTime,
           category: extractCategory,
           confidence: validConfidence,
           suggestion: extractSuggestion,

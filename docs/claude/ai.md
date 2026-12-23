@@ -16,6 +16,7 @@ None of the tiers run once the user has picked a category by hand (`categoryTouc
 - File: `supabase/functions/ai-categorize/index.ts`
 - Models: `MODEL_TEXT_LARGE` (`openai/gpt-oss-120b`, chat), `MODEL_TEXT_SMALL` (`openai/gpt-oss-20b`), `MODEL_VISION` (`qwen/qwen3.6-27b`, Preview tier). All reasoning models — `reasoning_effort: 'low'` and generous `max_tokens`, or they spend the budget thinking and return an empty string.
 - Response format: exact category name **or** `NEW: <name> | <group>`
+- `receipt-extract` mode (`MODEL_VISION`) returns `{ description, merchant, items, amount, transaction_date, time, category, confidence, suggestion }`. `description` and `merchant` are both the shop name (kept so older clients still work). `items` is ≤ 8 short names, and `time` is `HH:MM` or null; both are validated server-side and again in `extractReceiptWithAI`. The client builds the description from `items`. See "Receipt scan" in `docs/claude/quick-add-suggestions.md`.
 - `parse` mode returns `{ description, amount, account, category, merchant }`. `merchant` is the shop or person the text names, or null. It's untrusted, and the client only sets it when it matches a saved master; otherwise it's offered. See `docs/claude/quick-add-suggestions.md`.
 
 ### AI usage metering

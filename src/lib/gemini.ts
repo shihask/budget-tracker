@@ -197,10 +197,16 @@ export async function kakeiboInsightWithAI(
 }
 
 export type AIReceiptExtraction = {
+  /** The shop / payee name (the Edge Function's original field; older builds used it as the description). */
   description: string | null
-  merchant: string | null   // same value as description today — kept distinct for future use, not read anywhere yet
+  /** Same value as `description` — the shop, for Who / where. */
+  merchant: string | null
+  /** What was bought, as printed. Quick Add builds the description from these (`receiptDescription`). */
+  items: string[]
   amount: number | null
   transaction_date: string | null
+  /** 24-hour HH:MM, or null when the receipt prints none. */
+  time: string | null
   category: string | null
   confidence: 'high' | 'low'
   suggestion: { name: string; group: string } | null
@@ -236,8 +242,11 @@ export async function extractReceiptWithAI(
     return {
       description: data.description ?? null,
       merchant: data.merchant ?? null,
+      // Absent until the Edge Function is redeployed — degrade to "no items".
+      items: Array.isArray(data.items) ? data.items.filter((i: unknown): i is string => typeof i === 'string') : [],
       amount: data.amount ?? null,
       transaction_date: data.transaction_date ?? null,
+      time: typeof data.time === 'string' && /^\d{2}:\d{2}$/.test(data.time) ? data.time : null,
       category: data.category ?? null,
       confidence: data.confidence === 'high' ? 'high' : 'low',
       suggestion: data.suggestion ?? null,

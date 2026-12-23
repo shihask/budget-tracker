@@ -1,9 +1,7 @@
-import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Camera, Image as ImageIcon, Receipt as ReceiptIcon, X } from 'lucide-react'
 import { useTheme } from '@/lib/theme-context'
 import { compressImage, type PickedReceipt } from '@/lib/imageCompress'
-import { extractReceiptWithAI, type AIReceiptExtraction, type OnAiUsed } from '@/lib/gemini'
-import { MintAnimation } from './MintAnimation'
 
 interface ReceiptFieldProps {
   pendingReceipt: PickedReceipt | null
@@ -12,16 +10,11 @@ interface ReceiptFieldProps {
   onRemovePending: () => void
   onRemoveExisting?: () => void
   getUrl?: (path: string) => Promise<string | null>
-  autopilotEnabled?: boolean
-  categoryNames?: string[]
-  groupNames?: string[]
-  onExtracted?: (result: AIReceiptExtraction) => void
-  onAiUsed?: OnAiUsed
-}
-
-export interface ReceiptFieldHandle {
-  pick: () => void
-  receiveFile: (file: File) => void
+  /** Take over a picked file (Quick Add: attach + scan via useReceiptAttach).
+   *  Without it the field compresses and attaches the photo itself. */
+  onFile?: (file: File) => void
+  /** An attach error reported by the `onFile` owner. */
+  error?: string | null
 }
 
 function formatSize(bytes: number): string {
@@ -29,10 +22,10 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export const ReceiptField = forwardRef<ReceiptFieldHandle, ReceiptFieldProps>(function ReceiptField({
+export function ReceiptField({
   pendingReceipt, existingPath, onPick, onRemovePending, onRemoveExisting, getUrl,
-  autopilotEnabled, categoryNames, groupNames, onExtracted, onAiUsed,
-}, ref) {
+  onFile, error: externalError,
+}: ReceiptFieldProps) {
   const c = useTheme()
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
   const galleryInputRef = useRef<HTMLInputElement | null>(null)
@@ -42,14 +35,8 @@ export const ReceiptField = forwardRef<ReceiptFieldHandle, ReceiptFieldProps>(fu
   const [resolveFailed, setResolveFailed] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
   const [lightboxOpen, setLightboxOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [extracting, setExtracting] = useState(false)
-  const extractGenRef = useRef(0)
-
-  useImperativeHandle(ref, () => ({
-    pick: () => galleryInputRef.current?.click(),
-    receiveFile: (file: File) => processFile(file),
-  }))
+  const [localError, setLocalError] = useState<string | null>(null)
+  const error = onFile ? externalError ?? null : localError
 
   useEffect(() => {
     if (!pendingReceipt) { setLocalPreviewUrl(null); return }
@@ -73,20 +60,12 @@ export const ReceiptField = forwardRef<ReceiptFieldHandle, ReceiptFieldProps>(fu
   }, [existingPath, pendingReceipt, getUrl, retryTick])
 
   const processFile = async (file: File) => {
+    if (onFile) { onFile(file); return }
     try {
-      setError(null)
-      const receipt = await compressImage(file)
-      onPick(receipt)
-
-      if (autopilotEnabled && onExtracted) {
-        const myGen = ++extractGenRef.current
-        setExtracting(true)
-        extractReceiptWithAI(receipt.blob, categoryNames ?? [], groupNames ?? [], onAiUsed)
-          .then(result => { if (result && extractGenRef.current === myGen) onExtracted(result) })
-          .finally(() => { if (extractGenRef.current === myGen) setExtracting(false) })
-      }
+      setLocalError(null)
+      onPick(await compressImage(file))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not attach photo')
+      setLocalError(err instanceof Error ? err.message : 'Could not attach photo')
     }
   }
 
@@ -176,12 +155,6 @@ export const ReceiptField = forwardRef<ReceiptFieldHandle, ReceiptFieldProps>(fu
                 {formatSize(pendingReceipt.blob.size)}
               </div>
             )}
-            {extracting && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 3 }}>
-                <MintAnimation variant="thinking" size={16} style={{ borderRadius: 4, flexShrink: 0 }} />
-                <span style={{ font: '600 11px Plus Jakarta Sans', color: c.muted }}>Reading receipt…</span>
-              </div>
-            )}
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button
@@ -234,4 +207,4 @@ export const ReceiptField = forwardRef<ReceiptFieldHandle, ReceiptFieldProps>(fu
       )}
     </div>
   )
-})
+}

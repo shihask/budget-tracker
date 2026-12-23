@@ -13,9 +13,12 @@ import { useQuickSuggestions } from '@/hooks/useQuickSuggestions'
 import { DescriptionSuggestions } from './DescriptionSuggestions'
 import { AmountOperatorRow } from './AmountOperatorRow'
 import { QuickAmountBody } from './QuickAmountSheet'
-import { ReceiptField, type ReceiptFieldHandle } from './ReceiptField'
+import { ReceiptField } from './ReceiptField'
+import { MintAnimation } from './MintAnimation'
+import { useReceiptAttach } from '@/hooks/useReceiptAttach'
+import { receiptDescription } from '@/lib/receipt'
 import { MoreOptions } from './MoreOptions'
-import { Camera, Clock, CloudOff, Sparkles, Undo2 } from 'lucide-react'
+import { Camera, Clock, CloudOff, Sparkles, Undo2, X } from 'lucide-react'
 import type { PickedReceipt } from '@/lib/imageCompress'
 import { SplitLegsEditor } from './SplitLegsEditor'
 import { isSplitValid, splitHint } from '@/lib/splitGroups'
@@ -238,7 +241,9 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const [smartInput, setSmartInput] = useState('')
   const [smartParsed, setSmartParsed] = useState<{ description: string; amount: number | null; accountName: string | null; categoryName: string | null; merchantName: string | null } | null>(null)
   const smartInputRef = useRef<HTMLInputElement | null>(null)
-  const receiptFieldRef = useRef<ReceiptFieldHandle | null>(null)
+  // The Smart Input camera shortcut's own picker. It can't borrow the Receipt
+  // field's, which lives inside More options and is unmounted while collapsed.
+  const receiptShortcutInputRef = useRef<HTMLInputElement | null>(null)
   const initialCategoryIdRef = useRef('')
   // A category / account the user chose themselves. Automatic fills (description
   // typing, smart input, voice, receipt auto-apply, suggestions) never replace
@@ -281,6 +286,8 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const [aiSuccess, setAiSuccess] = useState(false)
   const [aiSuggestion, setAiSuggestion] = useState<{ name: string; group: string } | null>(null)
   const [receiptSuggestion, setReceiptSuggestion] = useState<AIReceiptExtraction | null>(null)
+  // A low-confidence scan filled the empty form: say so until dismissed.
+  const [receiptFilledUnsure, setReceiptFilledUnsure] = useState(false)
   const [catSuggestions, setCatSuggestions] = useState<Category[]>([])
   const [listening, setListening] = useState(false)
   const aiJustParsed = useRef(false)
@@ -450,6 +457,10 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
       setPickerOpen(false)
       setSaveError(null)
       setReceiptSuggestion(null)
+      setReceiptFilledUnsure(false)
+      // A scan still running from the last open must not fill this one.
+      receiptAttach.cancel()
+      receiptAttach.clearStatus()
       setShareOn(false)
       setEfOn(false)
       setEfClientId(crypto.randomUUID())
@@ -465,6 +476,7 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
   const amountVal = watch('amount')
   const categoryVal = watch('category_id')
   const dateVal = watch('date')
+  const timeVal = watch('time')
 
   // Description autocomplete runs on a short debounce — in-memory matching, but
   // no need to re-rank on every keystroke.
@@ -696,11 +708,15 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     aiJustParsed.current = true
     setCatSuggestions([])
     setAiSuggestion(null)
-    if (result.description) setValue('description', result.description, { shouldValidate: true })
+    // The description is what was bought ("Tea, Idly, Egg puffs"); the shop goes
+    // to Who / where below. No readable items → the shop name, as before.
+    const description = receiptDescription(result.items, result.merchant ?? result.description)
+    if (description) setValue('description', description, { shouldValidate: true })
     if (result.amount !== null) setValue('amount', result.amount, { shouldValidate: true })
     if (result.transaction_date) setValue('date', result.transaction_date, { shouldValidate: true })
-    // `merchant` is the Edge Function's alias of the cleaned description; prefer
-    // it so this keeps working if the two ever diverge.
+    if (result.time) setValue('time', result.time, { shouldValidate: true })
+    // `description` is the shop name too; `merchant` is preferred so this keeps
+    // working if the two ever diverge.
     applyMasterFromName(result.merchant ?? result.description)
     if (categoryTouchedRef.current && !explicit) return
     if (result.category) {
@@ -724,17 +740,56 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
     // Receipts never set the account, so only a picked category matters here.
     categoryTouchedRef.current ||
     (!!categoryVal && categoryVal !== initialCategoryIdRef.current) ||
-    dateVal !== initialDateRef.current
+    dateVal !== initialDateRef.current ||
+    timeVal !== initialTimeRef.current
 
+  /** An empty form is filled straight away, whatever the confidence: nothing
+   *  of the user's can be lost, and a low-confidence fill says "check these"
+   *  (receiptFilledUnsure). A form the user already started gets the
+   *  "tap to fill" banner instead, so a scan never overwrites their values. */
   const handleReceiptExtracted = (result: AIReceiptExtraction) => {
-    if (result.confidence === 'high' && !hasMeaningfulReceiptTargets()) applyExtractionToForm(result)
-    else setReceiptSuggestion(result)
+    if (hasMeaningfulReceiptTargets()) { setReceiptSuggestion(result); return }
+    applyExtractionToForm(result)
+    setReceiptSuggestion(null)
+    setReceiptFilledUnsure(result.confidence !== 'high')
   }
 
   const applyReceiptSuggestion = () => {
     if (!receiptSuggestion) return
     applyExtractionToForm(receiptSuggestion, true)
+    setReceiptFilledUnsure(receiptSuggestion.confidence !== 'high')
     setReceiptSuggestion(null)
+  }
+
+  const receiptAttach = useReceiptAttach({
+    onPick: setPendingReceipt,
+    scan: autopilotEnabled,
+    categoryNames: () => catsRef.current.filter(c => c.group_name !== INCOME_GROUP).map(c => c.name),
+    groupNames: () => state.groups.map(g => g.name),
+    onExtracted: handleReceiptExtracted,
+    onAiUsed: (n, pct, enf) => onUpdateSettings?.(aiUsagePatch(n, pct, enf)),
+  })
+
+  /** A new photo replaces the old one, so whatever the old scan said goes too. */
+  const attachReceipt = (file: File) => {
+    setReceiptSuggestion(null)
+    setReceiptFilledUnsure(false)
+    void receiptAttach.attach(file)
+  }
+
+  /** Camera shortcut / paste: also open More options, so the attached photo is
+   *  visible and removable. Not remembered as the user's open/closed choice. */
+  const attachReceiptFromShortcut = (file: File) => {
+    setShowAdvanced(true)
+    attachReceipt(file)
+  }
+
+  const removePendingReceipt = () => {
+    receiptAttach.cancel()
+    receiptAttach.clearStatus()
+    setPendingReceipt(null)
+    setReceiptSuggestion(null)
+    setReceiptFilledUnsure(false)
   }
 
   const stopVoice = () => {
@@ -1280,10 +1335,11 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 onPaste={e => {
                   const items = e.clipboardData.items
                   for (const item of items) {
-                    if (item.type.startsWith('image/') && onUploadReceipt) {
+                    // Offline: no receipts (Save would refuse), same as the hidden camera button.
+                    if (item.type.startsWith('image/') && onUploadReceipt && !offline) {
                       e.preventDefault()
                       const file = item.getAsFile()
-                      if (file) receiptFieldRef.current?.receiveFile(file)
+                      if (file) attachReceiptFromShortcut(file)
                       return
                     }
                   }
@@ -1293,9 +1349,23 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 style={{ ...inputStyle, paddingLeft: 36, paddingRight: SpeechRec ? 80 : 44 }}
               />
               {isExpense && !offline && !!onUploadReceipt && (
+                <input
+                  ref={receiptShortcutInputRef}
+                  type="file"
+                  accept="image/*"
+                  aria-label="Choose receipt photo"
+                  onChange={e => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (file) attachReceiptFromShortcut(file)
+                  }}
+                  style={{ display: 'none' }}
+                />
+              )}
+              {isExpense && !offline && !!onUploadReceipt && (
                 <button
                   type="button"
-                  onClick={() => receiptFieldRef.current?.pick()}
+                  onClick={() => receiptShortcutInputRef.current?.click()}
                   aria-label="Attach receipt photo"
                   style={{
                     position: 'absolute', right: SpeechRec ? 44 : 8, top: '50%', transform: 'translateY(-50%)',
@@ -1347,6 +1417,56 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                 </button>
               )}
             </div>
+            {/* Receipt status. Here, not inside More options, because the photo
+                usually comes from the camera shortcut above and a collapsed
+                section must never hide what the scan did. */}
+            {(() => {
+              const note = (text: string, color: string, onDismiss?: () => void) => (
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginTop: 8, font: '600 12px Plus Jakarta Sans', color, lineHeight: 1.45 }}>
+                  <span style={{ flex: 1 }}>{text}</span>
+                  {onDismiss && (
+                    <button type="button" aria-label="Dismiss" onClick={onDismiss}
+                      style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer', color: c.muted, flexShrink: 0 }}>
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              )
+              if (receiptAttach.extracting) return (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                  <MintAnimation variant="thinking" size={16} style={{ borderRadius: 4, flexShrink: 0 }} />
+                  <span style={{ font: '600 12px Plus Jakarta Sans', color: c.muted }}>Reading receipt…</span>
+                </div>
+              )
+              if (receiptAttach.error) return note(receiptAttach.error, '#EF4444', receiptAttach.clearStatus)
+              if (receiptSuggestion) {
+                const r = receiptSuggestion
+                const parts = [
+                  r.merchant ?? r.description,
+                  r.items.length > 0 ? receiptDescription(r.items, null) : null,
+                  r.amount != null ? fmt(r.amount) : null,
+                  r.transaction_date,
+                ].filter(Boolean)
+                return (
+                  <button
+                    type="button"
+                    onClick={applyReceiptSuggestion}
+                    style={{
+                      width: '100%', marginTop: 8, border: `1.5px dashed ${c.accent}`,
+                      background: c.accentSoft, borderRadius: 10, padding: '8px 10px',
+                      font: '600 12px Plus Jakarta Sans', color: c.accent, cursor: 'pointer', textAlign: 'left',
+                    }}
+                  >
+                    From the receipt: {parts.join(' · ')}. Tap to fill
+                  </button>
+                )
+              }
+              if (receiptFilledUnsure) return note('Filled from the receipt, but some of it was hard to read. Check the details before saving.', c.sub, () => setReceiptFilledUnsure(false))
+              if (receiptAttach.scanFailure === 'failed') return note('Couldn’t read the receipt just now. The photo is still attached, so fill in the details yourself.', c.sub, receiptAttach.clearStatus)
+              if (receiptAttach.scanFailure === 'unreadable') return note('This photo doesn’t look like a receipt. It’s still attached, so fill in the details yourself.', c.sub, receiptAttach.clearStatus)
+              if (pendingReceipt && !autopilotEnabled) return note('Receipt attached. Turn on Mint AI in Settings to fill in the details from receipts automatically.', c.muted)
+              return null
+            })()}
             {showSmartInputTip && (
               <div style={{
                 marginTop: 8,
@@ -1851,32 +1971,15 @@ export function QuickAddSheet({ open, onClose, onSave, onSaveSplit, state, onAdd
                     {/* Offline: hidden, unless one is already picked — then it stays so
                         the user can remove it (Save explains why it's blocked). */}
                     {isExpense && !!onUploadReceipt && (!offline || !!pendingReceipt) && (
+                      // Files go through useReceiptAttach, like the camera shortcut;
+                      // scan status and errors show under Smart Input.
                       <ReceiptField
-                        ref={receiptFieldRef}
                         pendingReceipt={pendingReceipt}
                         existingPath={null}
                         onPick={setPendingReceipt}
-                        onRemovePending={() => setPendingReceipt(null)}
-                        autopilotEnabled={autopilotEnabled}
-                        categoryNames={catsRef.current.filter(c => c.group_name !== INCOME_GROUP).map(c => c.name)}
-                        groupNames={state.groups.map(g => g.name)}
-                        onAiUsed={(n, pct, enf) => onUpdateSettings?.(aiUsagePatch(n, pct, enf))}
-                        onExtracted={handleReceiptExtracted}
+                        onRemovePending={removePendingReceipt}
+                        onFile={attachReceipt}
                       />
-                    )}
-
-                    {receiptSuggestion && (
-                      <button
-                        type="button"
-                        onClick={applyReceiptSuggestion}
-                        style={{
-                          width: '100%', border: `1.5px dashed ${c.accent}`,
-                          background: c.accentSoft, borderRadius: 10, padding: '8px 10px',
-                          font: '600 12px Plus Jakarta Sans', color: c.accent, cursor: 'pointer', textAlign: 'left',
-                        }}
-                      >
-                        Detected: {receiptSuggestion.description ?? '—'} · {receiptSuggestion.amount != null ? fmt(receiptSuggestion.amount) : '—'} · {receiptSuggestion.transaction_date ?? '—'} — tap to fill
-                      </button>
                     )}
                   </div>
               </MoreOptions>

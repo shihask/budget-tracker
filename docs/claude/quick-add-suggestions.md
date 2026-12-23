@@ -72,7 +72,7 @@ How it behaves around the user:
 - One that this function set (`autoMasterRef`) may be replaced, because the local parse re-runs as the user types.
 - A set merchant shows as the "At X ×" pill under the description.
 - When More options is collapsed, the add-offer is also shown there.
-- Receipts keep `applyMasterFromName`, since a receipt's description *is* its merchant.
+- Receipts use `applyMasterFromName` with the shop name (`merchant`); the description is built from the items bought. See "Receipt scan" below.
 - **Name matching ignores case, spacing and punctuation** (`compactMasterName`): "UL Cyberpark" and "UL Cyber Park" are the same merchant, but every letter must still match. Without this, the AI's spacing produced near-duplicate merchants. It applies to `matchMasterByName` (smart input, receipts and Mint chat), `findMasterMentioned` and `stripMerchantMention`. `findDuplicateMaster`, the Add-master form check, is still exact.
 
 ## Hand-picked fields win
@@ -81,7 +81,7 @@ How it behaves around the user:
   - the auto-categorize effect (so typing no longer replaces a picked category);
   - the local smart parse;
   - `submitText` (AI and local, including voice);
-  - receipt auto-apply, which falls back to the banner;
+  - receipt auto-apply (it never sets a category the user picked);
   - `planPrefill`.
 - **Explicit accepts that still win, and then count as the user's pick:**
   - the receipt "tap to fill" banner (`applyExtractionToForm(result, true)`);
@@ -91,3 +91,18 @@ How it behaves around the user:
   - The category touch resets, because the category is cleared.
   - The account touch resets only when a card had to be replaced.
 - Any new code that fills category or account must check these refs.
+
+## Receipt scan
+A receipt photo comes from the Smart Input camera button, a pasted image, or the Receipt field in More options.
+- **Attach + scan live in `useReceiptAttach`, owned by Quick Add, not in `ReceiptField`.** More options unmounts its body while collapsed, so anything routed through the field (the old `receiptFieldRef.pick()` / `receiveFile`) silently did nothing with the section closed. The camera button has its own hidden `<input type="file">`; the field passes files up through `onFile`. A shortcut attach also opens More options (not persisted), so the photo is visible and removable.
+- Scanning runs only with Mint AI on (`autopilotEnabled`). Off, the status line says so.
+- **What fills what** (`applyExtractionToForm`):
+  - Description: `receiptDescription(items, merchant)` in `src/lib/receipt.ts`, e.g. "Tea, Idly, Egg puffs" (at most 3 names and 60 chars, then "+N more"). No readable items → the shop name.
+  - Who / where: the shop, via `applyMasterFromName` (a saved merchant is set, a new one offered).
+  - Amount, date, time (24-hour `HH:MM`; saved because it differs from the "now" the sheet opened on), category.
+- **When it fills:**
+  - The form is still untouched (`hasMeaningfulReceiptTargets` is false, time included): fill at once, **whatever the confidence**. A low-confidence fill shows "check the details" until dismissed.
+  - The user has already entered something: show "From the receipt: … Tap to fill", never overwrite.
+- **Status line** under Smart Input (never inside More options): reading, tap to fill, check the details, couldn't read (`extractReceiptWithAI` returned null), not a receipt (everything empty), attach error, or Mint AI off.
+- A new photo, removing the photo, or reopening the sheet cancels a running scan (generation counter), so a late result never fills the wrong form.
+- Mint chat's receipt flow still uses the shop name as the description.
