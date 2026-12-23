@@ -118,3 +118,26 @@ describe('search by category name', () => {
     expect(ids.sort()).toEqual(['canteen', 'note'])
   })
 })
+
+describe('search by group name', () => {
+  const cats = [
+    { id: 'tea', name: 'Tea & Snacks', group_name: 'Food' },
+    { id: 'grocery', name: 'Groceries', group_name: 'Food' },
+    { id: 'fuel', name: 'Fuel', group_name: 'Transport' },
+  ]
+
+  it('resolves every category in a matching group', () => {
+    expect(categoriesMatchingSearch(cats, 'food')).toEqual(['tea', 'grocery'])
+    expect(categoriesMatchingSearch(cats, 'TRANS')).toEqual(['fuel'])
+  })
+
+  it('matches a row whose category sits in the searched group', () => {
+    const rows = [
+      tx({ id: 'canteen', description: 'UL Canteen', category_id: 'tea' }),
+      tx({ id: 'dmart', description: 'DMart', category_id: 'grocery' }),
+      tx({ id: 'petrol', description: 'Petrol', category_id: 'fuel' }),
+    ]
+    const ids = filterAndSortTransactions(rows, cats, { ...DEFAULT_TXN_FILTERS, search: 'food' }, 'date_desc').map(t => t.id)
+    expect(ids.sort()).toEqual(['canteen', 'dmart'])
+  })
+})

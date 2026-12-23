@@ -2610,7 +2610,7 @@ export function useSupabaseData(userId: string) {
         .eq('user_id', userId)
       const term = filters.search.trim()
       if (term) {
-        // Description OR a tagged person / merchant OR a category whose name matches — the same
+        // Description OR a tagged person / merchant OR a category / group whose name matches — the same
         // rule filterAndSortTransactions applies, so the server stays a superset.
         const masterIds = mastersMatchingSearch(stateRef.current.masters, term)
         const categoryIds = categoriesMatchingSearch(stateRef.current.categories, term)

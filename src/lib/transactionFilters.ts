@@ -54,12 +54,15 @@ export function mastersMatchingSearch(masters: Master[], term: string): string[]
   return masters.filter(m => (m.display_name || m.name).toLowerCase().includes(q)).map(m => m.id)
 }
 
-/** Ids of the categories whose name contains `term` (case-insensitive), so
- *  "snacks" finds every row filed under Tea & Snacks whatever its description. */
+/** Ids of the categories whose name OR group name contains `term`
+ *  (case-insensitive), so "snacks" finds every row filed under Tea & Snacks and
+ *  "food" every row in any Food-group category, whatever the description. */
 export function categoriesMatchingSearch(categories: Category[], term: string): string[] {
   const q = term.trim().toLowerCase()
   if (!q) return []
-  return categories.filter(c => c.name.toLowerCase().includes(q)).map(c => c.id)
+  return categories
+    .filter(c => c.name.toLowerCase().includes(q) || (c.group_name ?? '').toLowerCase().includes(q))
+    .map(c => c.id)
 }
 
 export function filterAndSortTransactions(

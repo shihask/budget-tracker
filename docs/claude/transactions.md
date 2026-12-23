@@ -24,9 +24,9 @@ API from `noreply@moneyplant.online`.
 - 10 sends/user/UTC day (`statement_email_sends`, service-role only, RLS on with no policies), 5 MB CSV cap.
 - Secret `BREVO_API_KEY` — a Brevo **API** key, not the SMTP key Supabase Auth uses.
 
-## Search text matches people, merchants & categories too
+## Search text matches people, merchants, categories & groups too
 The search box matches a row's `description` **or** its tagged master (person/merchant) by name
-(`mastersMatchingSearch`) **or** its category by name (`categoriesMatchingSearch`). `filterAndSortTransactions`
+(`mastersMatchingSearch`) **or** its category by category or group name (`categoriesMatchingSearch`). `filterAndSortTransactions`
 takes `masters` as its 5th argument — pass
 `state.masters` wherever the user's search text applies (page, export sheet, CSV lookup), or the
 master half silently drops. Server side, `searchTransactions` resolves the ids from
