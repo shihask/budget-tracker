@@ -61,6 +61,7 @@ import { DashboardQuickNav } from '@/components/DashboardQuickNav'
 import { AIChatSheet } from '@/components/AIChatSheet'
 import { AnalyticsPage, type Tab as AnalyticsTab } from '@/components/AnalyticsPage'
 import { parseOpenScreen, clearOpenScreenParam, OPEN_SCREEN_MESSAGE, type OpenScreen } from '@/lib/open-screen'
+import { repairPushSubscription } from '@/lib/notifications'
 import { CashFlowForecastCard } from '@/components/CashFlowForecastCard'
 import { CashFlowForecastPage } from '@/components/CashFlowForecastPage'
 import { CashFlowForecastSetup } from '@/components/CashFlowForecastSetup'
@@ -695,6 +696,15 @@ function AppContent({ session }: { session: Session }) {
     !isSnoozed(yesterdayRecapAlertId, snoozeMap) &&
     state.transactions.some(t => t.transaction_date === yesterdayStr && t.transaction_type === 'expense')
   const reflectionAlertId = `reflection-${todayStr}`
+
+  // Notifications on but this device's subscription lost (iOS drops them; push-send
+  // deletes dead rows) → re-subscribe quietly once per app start. See push.md.
+  const pushRepairRanRef = useRef(false)
+  useEffect(() => {
+    if (loading || !state.settings.notifications_enabled || pushRepairRanRef.current) return
+    pushRepairRanRef.current = true
+    void repairPushSubscription()
+  }, [loading, state.settings.notifications_enabled])
 
   // Push-notification taps: `?open=<screen>` on a cold start, or a service-worker
   // message when the app is already running. Held until data has loaded.
