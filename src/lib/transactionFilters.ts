@@ -54,6 +54,14 @@ export function mastersMatchingSearch(masters: Master[], term: string): string[]
   return masters.filter(m => (m.display_name || m.name).toLowerCase().includes(q)).map(m => m.id)
 }
 
+/** Ids of the categories whose name contains `term` (case-insensitive), so
+ *  "snacks" finds every row filed under Tea & Snacks whatever its description. */
+export function categoriesMatchingSearch(categories: Category[], term: string): string[] {
+  const q = term.trim().toLowerCase()
+  if (!q) return []
+  return categories.filter(c => c.name.toLowerCase().includes(q)).map(c => c.id)
+}
+
 export function filterAndSortTransactions(
   transactions: Transaction[],
   categories: Category[],
@@ -67,7 +75,10 @@ export function filterAndSortTransactions(
   if (filters.search.trim()) {
     const q = filters.search.toLowerCase()
     const masterIds = new Set(mastersMatchingSearch(masters, filters.search))
-    txns = txns.filter(t => t.description.toLowerCase().includes(q) || (!!t.master_id && masterIds.has(t.master_id)))
+    const categoryIds = new Set(categoriesMatchingSearch(categories, filters.search))
+    txns = txns.filter(t => t.description.toLowerCase().includes(q)
+      || (!!t.master_id && masterIds.has(t.master_id))
+      || (!!t.category_id && categoryIds.has(t.category_id)))
   }
   if (filters.account !== 'all') txns = txns.filter(t => t.from_account_id === filters.account || t.credit_card_id === filters.account)
   if (filters.category !== 'all') txns = txns.filter(t => t.category_id === filters.category)

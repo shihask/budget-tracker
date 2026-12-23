@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_TXN_FILTERS, narrowsTransactions, escapeIlike, mergeLoadedWins, filterAndSortTransactions,
-  mastersMatchingSearch, quotePostgrest,
+  mastersMatchingSearch, categoriesMatchingSearch, quotePostgrest,
 } from '@/lib/transactionFilters'
 import type { Master, Transaction } from '@/types'
 
@@ -94,5 +94,27 @@ describe('quotePostgrest', () => {
   it('quotes and escapes for an or=() list', () => {
     expect(quotePostgrest('%a,b.c(d)%')).toBe('"%a,b.c(d)%"')
     expect(quotePostgrest('say "hi" \\% x')).toBe('"say \\"hi\\" \\\\% x"')
+  })
+})
+
+describe('search by category name', () => {
+  const cats = [
+    { id: 'tea', name: 'Tea & Snacks', group_name: 'Food' },
+    { id: 'fuel', name: 'Fuel', group_name: 'Transport' },
+  ]
+
+  it('resolves categories by a case-insensitive name substring', () => {
+    expect(categoriesMatchingSearch(cats, ' SNACK ')).toEqual(['tea'])
+    expect(categoriesMatchingSearch(cats, '')).toEqual([])
+  })
+
+  it('matches a row by its category even when the description does not', () => {
+    const rows = [
+      tx({ id: 'canteen', description: 'UL Canteen', category_id: 'tea' }),
+      tx({ id: 'petrol', description: 'Petrol', category_id: 'fuel' }),
+      tx({ id: 'note', description: 'snacks for trip', category_id: 'fuel' }),
+    ]
+    const ids = filterAndSortTransactions(rows, cats, { ...DEFAULT_TXN_FILTERS, search: 'snacks' }, 'date_desc').map(t => t.id)
+    expect(ids.sort()).toEqual(['canteen', 'note'])
   })
 })
