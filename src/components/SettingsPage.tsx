@@ -68,6 +68,9 @@ interface SettingsPageProps {
   onNotifyCommitments: (v: boolean) => Promise<void>
   onNotifyWeeklySummary: (v: boolean) => Promise<void>
   onNotifyEveningRecap: (v: boolean) => Promise<void>
+  /** Savings Challenge reminders (global switch). Both absent → the row is hidden (VITE_SAVINGS_CHALLENGE off). */
+  notifySavingsChallenge?: boolean
+  onNotifySavingsChallenge?: (v: boolean) => Promise<void>
   onDashboardLayout: () => void
   onExportData: () => Promise<void>
   onClose: () => void
@@ -75,7 +78,7 @@ interface SettingsPageProps {
   tourHighlight?: boolean
 }
 
-export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, monthlySalary, weeklyIncome, incomeDay, averageDailyIncome, workingDaysPerWeek, businessMonthlyDrawings, historicalDailyIncome, trackCreditCards, trackBorrowings, trackSavings, emergencyTargetMonths, onEmergencyTargetMonths, trackProjects, trackAaSync, budgetStrategyEnabled, challengeEnabled, autopilotEnabled, aiUsagePct, aiUsageEnforcing, aiRequestsResetAt, notificationsEnabled, notifyDailyReminder, notifyBudgetAlert, notifyCommitments, notifyWeeklySummary, notifyEveningRecap, onAccent, onDark, onLayout, onIncomePattern, onSalaryDate, onMonthlySalary, onIncomeSettings, onTrackCreditCards, onTrackBorrowings, onTrackSavings, onTrackProjects, onTrackAaSync, onOpenAaSync, onBudgetStrategy, onChallengeEnabled, onAutopilot, onNotificationsEnabled, onNotifyDailyReminder, onNotifyBudgetAlert, onNotifyCommitments, onNotifyWeeklySummary, onNotifyEveningRecap, onDashboardLayout, onExportData, onClose, onSwipeProgress, tourHighlight, guest = false, onSaveGuest }: SettingsPageProps) {
+export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, monthlySalary, weeklyIncome, incomeDay, averageDailyIncome, workingDaysPerWeek, businessMonthlyDrawings, historicalDailyIncome, trackCreditCards, trackBorrowings, trackSavings, emergencyTargetMonths, onEmergencyTargetMonths, trackProjects, trackAaSync, budgetStrategyEnabled, challengeEnabled, autopilotEnabled, aiUsagePct, aiUsageEnforcing, aiRequestsResetAt, notificationsEnabled, notifyDailyReminder, notifyBudgetAlert, notifyCommitments, notifyWeeklySummary, notifyEveningRecap, onAccent, onDark, onLayout, onIncomePattern, onSalaryDate, onMonthlySalary, onIncomeSettings, onTrackCreditCards, onTrackBorrowings, onTrackSavings, onTrackProjects, onTrackAaSync, onOpenAaSync, onBudgetStrategy, onChallengeEnabled, onAutopilot, onNotificationsEnabled, onNotifyDailyReminder, onNotifyBudgetAlert, onNotifyCommitments, onNotifyWeeklySummary, onNotifyEveningRecap, notifySavingsChallenge, onNotifySavingsChallenge, onDashboardLayout, onExportData, onClose, onSwipeProgress, tourHighlight, guest = false, onSaveGuest }: SettingsPageProps) {
   const c = useTheme()
   const [salaryInput, setSalaryInput] = useState(String(salaryDate || ''))
   const [salaryAmountInput, setSalaryAmountInput] = useState(monthlySalary != null ? String(monthlySalary) : '')
@@ -966,6 +969,7 @@ export function SettingsPage({ accent, dark, layout, incomePattern, salaryDate, 
               { label: 'Budget alerts', sub: 'When weekly spend exceeds 90%', val: notifyBudgetAlert, fn: onNotifyBudgetAlert },
               { label: 'Commitment dues', sub: 'Reminders for upcoming payments', val: notifyCommitments, fn: onNotifyCommitments },
               { label: 'Weekly summary', sub: 'Every Monday morning insight', val: notifyWeeklySummary, fn: onNotifyWeeklySummary },
+              ...(onNotifySavingsChallenge ? [{ label: 'Savings challenge', sub: 'Reminders you set on each challenge', val: notifySavingsChallenge ?? true, fn: onNotifySavingsChallenge }] : []),
             ].map(({ label, sub, val, fn }) => (
               <div key={label} style={{ ...rowStyle, padding: '10px 0' }}>
                 <div>

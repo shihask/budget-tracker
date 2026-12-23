@@ -13,6 +13,7 @@ export const OPEN_SCREENS = [
   'analytics-weeks',
   'analytics-category',
   'household',          // household-member-joined (ignored while VITE_HOUSEHOLD is off)
+  'savings-challenge',  // push-savings-challenge (ignored while VITE_SAVINGS_CHALLENGE is off)
 ] as const
 
 export type OpenScreen = typeof OPEN_SCREENS[number]

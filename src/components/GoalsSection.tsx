@@ -11,6 +11,7 @@ import { MintReplyText } from '@/components/mint/MintReplyText'
 import { calcGoalStatus, calcGoalForecast, calcGoalMomentum, calcTargetInfo, MS_MONTH } from '@/lib/goals'
 import type { Goal, GoalType, GoalContribution, DerivedMetrics, Settings, Transaction } from '@/types'
 import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { SAVINGS_CHALLENGE_ENABLED } from '@/features/savings-challenge/lib/flag'
 
 interface PrefillData {
   name: string
@@ -34,6 +35,9 @@ interface Props {
   onUpdateSettings?: (patch: Partial<Settings>) => void
   prefillGoal?: PrefillData | null
   onPrefillConsumed?: () => void
+  /** Savings Challenge (VITE_SAVINGS_CHALLENGE): start one / open one. Absent → the type is hidden. */
+  onStartChallenge?: () => void
+  onOpenChallenge?: (goal: Goal) => void
 }
 
 const TYPE_CFG: Record<GoalType, { label: string; color: string; icon: (stroke: string) => React.ReactNode }> = {
@@ -66,6 +70,11 @@ const TYPE_CFG: Record<GoalType, { label: string; color: string; icon: (stroke: 
       </svg>
     ),
   },
+  savings_challenge: {
+    label: 'Challenge',
+    color: '#10B981',
+    icon: (s) => <FEATURE_ICONS.savings_challenge size={18} color={s} aria-hidden />,
+  },
 }
 
 function GoalIcon({ type, size = 40 }: { type: GoalType; size?: number }) {
@@ -82,8 +91,9 @@ const EMPTY_FORM = { name: '', goalType: 'purchase' as GoalType, goalAmount: '',
 export function GoalsSection({
   goals, contributions, d, transactions, settings, autopilotEnabled,
   onAddGoal, onUpdateGoal, onDeleteGoal, onAddSavings,
-  onUpdateSettings, prefillGoal, onPrefillConsumed,
+  onUpdateSettings, prefillGoal, onPrefillConsumed, onStartChallenge, onOpenChallenge,
 }: Props) {
+  const challengeOn = SAVINGS_CHALLENGE_ENABLED && !!onStartChallenge && !!onOpenChallenge
   const c = useTheme()
   const [addOpen, setAddOpen] = useState(false)
   const [detailGoal, setDetailGoal] = useState<Goal | null>(null)
@@ -196,12 +206,13 @@ export function GoalsSection({
   }
 
   const handleGetAI = async (goal: Goal) => {
+    if (goal.goal_type === 'savings_challenge' || !goal.target_date) return
     const status = calcGoalStatus(goal)
     const targetDate = new Date(goal.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
     setGoalAILoading(goal.id)
     const insight = await goalProgressInsightWithAI({
       name: goal.name,
-      goalType: goal.goal_type,
+      goalType: goal.goal_type as Exclude<GoalType, 'savings_challenge'>,
       goalAmount: goal.goal_amount,
       currentSaved: goal.current_saved,
       monthlyTarget: goal.monthly_target,
@@ -266,11 +277,17 @@ export function GoalsSection({
           activeGoals.map((goal, i) => {
             const st = calcGoalStatus(goal)
             const cfg = TYPE_CFG[goal.goal_type]
-            const tDate = new Date(goal.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+            const isChallenge = goal.goal_type === 'savings_challenge'
+            const tDate = goal.target_date
+              ? new Date(goal.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+              : isChallenge ? `${goal.challenge_cell_count ?? 0} cells` : ''
             return (
               <button
                 key={goal.id}
-                onClick={() => { setDetailGoal(goal); setSavingsInput(''); setDeleteConfirm(false) }}
+                onClick={() => {
+                  if (isChallenge) { onOpenChallenge?.(goal); return }
+                  setDetailGoal(goal); setSavingsInput(''); setDeleteConfirm(false)
+                }}
                 style={{
                   width: '100%', background: 'none', border: 'none',
                   borderBottom: i < activeGoals.length - 1 ? `1px solid ${c.faint}` : 'none',
@@ -317,13 +334,17 @@ export function GoalsSection({
         <div style={{ marginBottom: 16 }}>
           <div style={{ font: '600 11px Plus Jakarta Sans', color: c.muted, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Goal Type</div>
           <div style={{ display: 'flex', gap: 8 }}>
-            {(['purchase', 'savings', 'event'] as GoalType[]).map(type => {
+            {(['purchase', 'savings', 'event', ...(challengeOn ? ['savings_challenge'] : [])] as GoalType[]).map(type => {
               const cfg = TYPE_CFG[type]
               const active = form.goalType === type
               return (
                 <button
                   key={type}
-                  onClick={() => setForm(f => ({ ...f, goalType: type }))}
+                  onClick={() => {
+                    // A challenge has its own create sheet (cells, pace, reminders).
+                    if (type === 'savings_challenge') { closeAdd(); onStartChallenge?.(); return }
+                    setForm(f => ({ ...f, goalType: type }))
+                  }}
                   style={{
                     flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
                     padding: '10px 4px', border: `1.5px solid ${active ? cfg.color : c.faint}`,

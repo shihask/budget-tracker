@@ -8,6 +8,7 @@ import { evaluateAmountExpression, sanitizeAmountInput } from '@/lib/amountExpre
 import { computeChallenge } from '@/lib/challenge'
 import type { AppState, DerivedMetrics } from '@/types'
 import { forSpendAnalytics, spendAmount } from '@/lib/reimbursements'
+import { acceptsFreeformContribution } from '@/lib/goals'
 
 interface Props {
   open: boolean
@@ -47,7 +48,8 @@ export function DailyReflectionSheet({ open, onClose, state, d, mode = 'today', 
   const surplus = challengeOn ? Math.max(0, Math.round(safeLimit - todaySpend)) : 0
   const underLimit = challengeOn && todaySpend <= safeLimit
 
-  const goals = useMemo(() => state.goals.filter(g => g.is_active), [state.goals])
+  // Free-form amounts only: a savings challenge grows by completing cells (lib/goals.ts).
+  const goals = useMemo(() => state.goals.filter(g => g.is_active && acceptsFreeformContribution(g)), [state.goals])
 
   const [amount, setAmount] = useState('')
   const [goalId, setGoalId] = useState<string | null>(null)

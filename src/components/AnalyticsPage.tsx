@@ -886,8 +886,13 @@ export function AnalyticsPage({ state: loadedState, d, userId, allTransactionsLo
                   {journey.savedBreakdown.length > 0
                     ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {journey.savedBreakdown.map(item => (
-                          <div key={item.name} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span style={{ font: '600 12px Plus Jakarta Sans', color: c.sub }}>{item.name}</span>
+                          <div key={`${item.kind ?? ''}:${item.name}`} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ font: '600 12px Plus Jakarta Sans', color: c.sub }}>
+                              {item.name}
+                              {item.kind === 'earmark' && (
+                                <span title="Earmarked for a goal inside your balance. No money moved between accounts." style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, marginLeft: 6 }}>Set aside</span>
+                              )}
+                            </span>
                             <span style={{ font: '700 12px Plus Jakarta Sans', color: c.ink }}>{fmt(item.amount)}</span>
                           </div>
                         ))}

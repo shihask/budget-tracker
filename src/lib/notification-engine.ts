@@ -496,6 +496,9 @@ export function generateGoalNotifications(state: AppState, _d: DerivedMetrics): 
 
   for (const goal of state.goals) {
     if (!goal.is_active) continue
+    // A savings challenge's health is its cells and pace (its own page and push), not
+    // monthly_target / target_date — which it may not even have.
+    if (goal.goal_type === 'savings_challenge') continue
     // calcGoalStatus returns exactly one health value per goal, so "reached" and
     // "behind" can never both fire for the same goal (they can for different goals).
     const status = calcGoalStatus(goal)

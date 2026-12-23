@@ -486,19 +486,25 @@ export function journeyData(state: AppState, monthOffset: number = 0): JourneyDa
     .slice(0, 4)
   const spendingPct = totalIncome > 0 ? Math.round((lifestyleSpending / totalIncome) * 100) : 0
 
-  // Saved breakdown — individual contributions this month grouped by name
-  const savedAcc: Record<string, number> = {}
+  // Saved breakdown — individual contributions this month grouped by name. Each row
+  // says whether money actually moved (a savings_contribution / commitment
+  // transaction) or was earmarked inside the balance (a goal contribution, savings
+  // challenge cells included) — the two never merge into one row.
+  const savedAcc: Record<string, JourneyFlowItem> = {}
+  const addSaved = (kind: 'movement' | 'earmark', name: string, amount: number) => {
+    const key = `${kind}:${name}`
+    savedAcc[key] = { name, kind, amount: (savedAcc[key]?.amount ?? 0) + amount }
+  }
   state.transactions
     .filter(t => t.transaction_type === 'savings_contribution' && inMonth(t.transaction_date))
-    .forEach(t => { const n = t.description || 'Savings'; savedAcc[n] = (savedAcc[n] || 0) + t.amount })
+    .forEach(t => addSaved('movement', t.description || 'Savings', t.amount))
   state.transactions
     .filter(t => t.transaction_type === 'commitment' && inMonth(t.transaction_date))
-    .forEach(t => { const n = t.description || 'Commitment'; savedAcc[n] = (savedAcc[n] || 0) + t.amount })
+    .forEach(t => addSaved('movement', t.description || 'Commitment', t.amount))
   state.goal_contributions
     .filter(gc => inMonthTs(new Date(gc.created_at)))
-    .forEach(gc => { const n = state.goals.find(g => g.id === gc.goal_id)?.name || 'Goal'; savedAcc[n] = (savedAcc[n] || 0) + gc.amount })
-  const savedBreakdown: JourneyFlowItem[] = Object.entries(savedAcc)
-    .map(([name, amount]) => ({ name, amount }))
+    .forEach(gc => addSaved('earmark', state.goals.find(g => g.id === gc.goal_id)?.name || 'Goal', gc.amount))
+  const savedBreakdown: JourneyFlowItem[] = Object.values(savedAcc)
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 4)
 

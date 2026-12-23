@@ -2,6 +2,21 @@ import type { Goal, GoalContribution } from '@/types'
 
 export const MS_MONTH = 1000 * 60 * 60 * 24 * 30.44
 
+/**
+ * Whether free-form "add savings to a goal" flows (Daily Challenge win, Daily
+ * Reflection surplus, Grow) may add an arbitrary amount to this goal. A savings
+ * challenge may not: its total is the sum of its completed cells, and only
+ * completing a cell adds to it (docs/claude/savings-challenge.md).
+ */
+export function acceptsFreeformContribution(goal: Pick<Goal, 'goal_type'>): boolean {
+  return goal.goal_type !== 'savings_challenge'
+}
+
+/** The deadline in ms, or null when the goal has none (a savings challenge without a target date). */
+function deadlineMs(goal: Pick<Goal, 'target_date'>): number | null {
+  return goal.target_date ? new Date(goal.target_date + 'T00:00:00').getTime() : null
+}
+
 export interface GoalStatus {
   pct: number
   monthsRemaining: number
@@ -15,9 +30,9 @@ export interface GoalStatus {
 export function calcGoalStatus(goal: Goal): GoalStatus {
   const now = Date.now()
   const created = new Date(goal.created_at).getTime()
-  const target = new Date(goal.target_date + 'T00:00:00').getTime()
+  const target = deadlineMs(goal)
   const monthsElapsed = Math.max(0, (now - created) / MS_MONTH)
-  const monthsRemaining = Math.max(0, (target - now) / MS_MONTH)
+  const monthsRemaining = target === null ? 0 : Math.max(0, (target - now) / MS_MONTH)
   const expectedSaved = goal.monthly_target * monthsElapsed
   const diff = goal.current_saved - expectedSaved
   const pct = goal.goal_amount > 0 ? Math.min(100, Math.round((goal.current_saved / goal.goal_amount) * 100)) : 0
@@ -28,7 +43,7 @@ export function calcGoalStatus(goal: Goal): GoalStatus {
     return { pct, daysAhead, monthsRemaining, isComplete: false, health: 'on_track' }
   }
   const shortfall = Math.abs(diff)
-  const extraNeeded = monthsRemaining > 0 ? Math.round(shortfall / monthsRemaining) : Math.round(shortfall)
+  const extraNeeded = target === null ? undefined : monthsRemaining > 0 ? Math.round(shortfall / monthsRemaining) : Math.round(shortfall)
   const daysBehind = goal.monthly_target > 0 ? Math.round((shortfall / goal.monthly_target) * 30) : 0
   return { pct, daysBehind, extraNeeded, monthsRemaining, isComplete: false, health: 'needs_attention' }
 }
@@ -44,9 +59,9 @@ export interface GoalForecast {
 export function calcGoalForecast(goal: Goal): GoalForecast {
   const now = Date.now()
   const created = new Date(goal.created_at).getTime()
-  const target = new Date(goal.target_date + 'T00:00:00').getTime()
+  const target = deadlineMs(goal)
   const monthsElapsed = (now - created) / MS_MONTH
-  const monthsRemaining = Math.max(0, (target - now) / MS_MONTH)
+  const monthsRemaining = target === null ? 0 : Math.max(0, (target - now) / MS_MONTH)
   const remaining = Math.max(0, goal.goal_amount - goal.current_saved)
 
   const currentPace = monthsElapsed >= 0.5

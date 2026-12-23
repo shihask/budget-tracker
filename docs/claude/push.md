@@ -38,6 +38,7 @@ App reads either into `pendingScreen`, waits for `!loading`, then opens the scre
 | financial-coach | pace → `analytics-trend`, spike → `analytics-category`, progress → `analytics-weeks` |
 | weekly-summary | `analytics-weeks` |
 | household-member-joined | `household` (ignored while `VITE_HOUSEHOLD` is off) |
+| savings-challenge | `savings-challenge`: one active challenge → its page, several → dashboard (ignored while `VITE_SAVINGS_CHALLENGE` is off). Rules: `docs/claude/savings-challenge.md` |
 
 An unknown key (an older/newer push) is ignored — the dashboard shows. `AnalyticsPage` is keyed on
 `analyticsKey`, bumped per push tap, so the tab applies even when Analytics is already open.

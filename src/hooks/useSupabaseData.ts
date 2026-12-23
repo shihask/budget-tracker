@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
-import type { AppState, Account, Transaction, Commitment, Group, Category, CreditCard, Goal, GoalContribution, Savings, PlannedExpense, BudgetBucket, ForecastSettings, BudgetStrategySettings, SplitLegInput, UserAchievement, AchievementMetadata, Habit, HabitCompletion, HabitStatus, HabitCompletionStatus, HabitCompletionMetadata, HabitFrequency, LifeEvent, Master, EmergencyFundEntry } from '@/types'
+import { SAVINGS_CHALLENGE_ENABLED } from '@/features/savings-challenge/lib/flag'
+import { CONTRIBUTION_WINDOW, mergeContributionWindows, addContributions } from '@/features/savings-challenge/lib/contributions'
+import type { ChallengeCreateInput, ChallengeCompleteResult, ChallengeUndoResult, ChallengePatch } from '@/features/savings-challenge/lib/rpc'
+import { acceptsFreeformContribution } from '@/lib/goals'
+import type { AppState, Account, Transaction, Commitment, Group, Category, CreditCard, Goal, GoalContribution, Savings, PlannedExpense, BudgetBucket, ForecastSettings, BudgetStrategySettings, SplitLegInput, UserAchievement, AchievementMetadata, Habit, HabitCompletion, HabitStatus, HabitCompletionStatus, HabitCompletionMetadata, HabitFrequency, LifeEvent, Master, EmergencyFundEntry, SavingsChallengeCell } from '@/types'
 import { emergencyUseOf, type EmergencyFundResult } from '@/lib/emergency-fund'
 import { evaluateEvent } from '@/lib/achievement-engine'
 import { computeChallengeResultUpdate } from '@/lib/challenge'
@@ -286,6 +290,7 @@ export function useSupabaseData(userId: string) {
           { data: plannedExpenses },
           { data: eventRows },
           { data: masterRows },
+          { data: challengeContribs },
         ] = await Promise.all([
           supabase.from('settings').select('*').eq('user_id', userId).limit(1).single(),
           supabase.from('accounts').select('*').eq('is_active', true).eq('user_id', userId).order('name'),
@@ -301,7 +306,12 @@ export function useSupabaseData(userId: string) {
             .order('created_at', { ascending: false })
             .limit(TXN_PAGE_SIZE),
           supabase.from('goals').select('*').eq('user_id', userId).eq('is_active', true).order('created_at', { ascending: false }),
-          supabase.from('goal_contributions').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(200),
+          // Flag off: exactly the pre-feature query. Flag on: two windows of 200 so
+          // savings-challenge cells can't push other goals' history out (see
+          // mergeContributionWindows). The .neq needs the migration's source value.
+          SAVINGS_CHALLENGE_ENABLED
+            ? supabase.from('goal_contributions').select('*').eq('user_id', userId).neq('source', 'savings_challenge').order('created_at', { ascending: false }).limit(CONTRIBUTION_WINDOW)
+            : supabase.from('goal_contributions').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(200),
           supabase.from('user_achievements').select('*').eq('user_id', userId).order('unlocked_at', { ascending: false }),
           supabase.from('habits').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
           supabase.from('savings').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
@@ -313,6 +323,10 @@ export function useSupabaseData(userId: string) {
           // This is the ONLY read of `masters` in v1.60 — keep it that way, or
           // repeat the filter wherever the next one appears.
           supabase.from('masters').select('*').eq('user_id', userId).is('deleted_at', null).order('name'),
+          // The savings-challenge window (flag on only). No request at all with the flag off.
+          SAVINGS_CHALLENGE_ENABLED
+            ? supabase.from('goal_contributions').select('*').eq('user_id', userId).eq('source', 'savings_challenge').order('created_at', { ascending: false }).limit(CONTRIBUTION_WINDOW)
+            : Promise.resolve({ data: null }),
         ])
 
         // First login — seed settings
@@ -507,7 +521,9 @@ export function useSupabaseData(userId: string) {
           borrowings: borrowings || [],
           transactions: txnList,
           goals: (goals as Goal[]) || [],
-          goal_contributions: (goalContribs as GoalContribution[]) || [],
+          goal_contributions: SAVINGS_CHALLENGE_ENABLED
+            ? mergeContributionWindows((goalContribs as GoalContribution[]) || [], (challengeContribs as GoalContribution[] | null) || [])
+            : (goalContribs as GoalContribution[]) || [],
           user_achievements: (userAchievements as UserAchievement[]) || [],
           habits: (habitsRows as Habit[]) || [],
           savings: (savingsRows as Savings[]) || [],
@@ -1693,6 +1709,8 @@ export function useSupabaseData(userId: string) {
   const addGoalSavings = useCallback(async (id: string, amount: number, source: 'manual' | 'daily_challenge' = 'manual') => {
     const goal = stateRef.current.goals.find(g => g.id === id)
     if (!goal) return
+    // A savings challenge only grows by completing cells (the server refuses this path too).
+    if (!acceptsFreeformContribution(goal)) return
     const newSaved = goal.current_saved + amount
     await supabase.from('goals').update({ current_saved: newSaved }).eq('id', id)
     const { data: contrib } = await supabase
@@ -1708,6 +1726,83 @@ export function useSupabaseData(userId: string) {
         : s.goal_contributions,
     }))
   }, [userId])
+
+  // ── Savings Challenge (docs/claude/savings-challenge.md) ──────────────────────
+  // Every write is an RPC: the server owns cells, contributions and current_saved
+  // together, so the client only mirrors what each RPC returns.
+
+  const createChallenge = useCallback(async (input: ChallengeCreateInput): Promise<Goal> => {
+    const { data, error } = await supabase.rpc('mp_challenge_create', {
+      p_client_id: input.clientId, p_name: input.name,
+      p_start_paise: input.startPaise, p_increment_paise: input.incrementPaise,
+      p_cell_count: input.cellCount, p_cells_per_week: input.cellsPerWeek,
+      p_start_date: input.startDate, p_target_date: input.targetDate,
+      p_reminder_enabled: input.reminderEnabled, p_reminder_time: input.reminderTime,
+      p_reminder_days: input.reminderDays, p_reminder_tz: input.reminderTz,
+      p_weekly_summary: input.weeklySummary,
+    })
+    if (error) throw error
+    const goal = (data as { goal: Goal | null }).goal
+    if (!goal) throw new Error('The challenge was not found')
+    setState(s => ({ ...s, goals: [goal, ...s.goals.filter(g => g.id !== goal.id)] }))
+    return goal
+  }, [])
+
+  const completeChallengeCells = useCallback(async (input: {
+    clientId: string; goalId: string; cellIndices: number[]; savedOn: string; note?: string | null
+  }): Promise<ChallengeCompleteResult> => {
+    const { data, error } = await supabase.rpc('mp_challenge_complete_cells', {
+      p_client_id: input.clientId, p_goal_id: input.goalId, p_cell_indices: input.cellIndices,
+      p_saved_on: input.savedOn, p_note: input.note ?? null,
+    })
+    if (error) throw error
+    const r = data as ChallengeCompleteResult
+    const saved = Number(r.current_saved)
+    setState(s => ({
+      ...s,
+      goals: s.goals.map(g => g.id === input.goalId ? { ...g, current_saved: saved } : g),
+      goal_contributions: addContributions(s.goal_contributions, (r.contributions ?? []).map(c => ({ ...c, amount: Number(c.amount) }))),
+    }))
+    return r
+  }, [])
+
+  const undoChallengeCell = useCallback(async (input: { clientId: string; goalId: string; cellIndex: number }): Promise<ChallengeUndoResult> => {
+    const { data, error } = await supabase.rpc('mp_challenge_undo_cell', {
+      p_client_id: input.clientId, p_goal_id: input.goalId, p_cell_index: input.cellIndex,
+    })
+    if (error) throw error
+    const r = data as ChallengeUndoResult
+    const saved = Number(r.current_saved)
+    setState(s => ({
+      ...s,
+      goals: s.goals.map(g => g.id === input.goalId ? { ...g, current_saved: saved } : g),
+      goal_contributions: r.removed_contribution_id
+        ? s.goal_contributions.filter(c => c.id !== r.removed_contribution_id)
+        : s.goal_contributions,
+    }))
+    return r
+  }, [])
+
+  /** Name, pace, deadline, reminders, archive. An archived challenge leaves state.goals (like any inactive goal). */
+  const updateChallenge = useCallback(async (goalId: string, patch: ChallengePatch): Promise<Goal> => {
+    const { data, error } = await supabase.rpc('mp_challenge_update', { p_goal_id: goalId, p_patch: patch })
+    if (error) throw error
+    const goal = (data as { goal: Goal }).goal
+    setState(s => ({
+      ...s,
+      goals: goal.is_active ? s.goals.map(g => g.id === goalId ? goal : g) : s.goals.filter(g => g.id !== goalId),
+    }))
+    return goal
+  }, [])
+
+  /** A challenge's cells, in order. Read on demand by the challenge page — never on boot. */
+  const fetchChallengeCells = useCallback(async (goalId: string): Promise<SavingsChallengeCell[]> => {
+    const { data, error } = await supabase.from('savings_challenge_cells')
+      .select('id, goal_id, cell_index, amount_paise, saved_on, completed_at, contribution_id, note')
+      .eq('goal_id', goalId).order('cell_index')
+    if (error) throw error
+    return ((data ?? []) as SavingsChallengeCell[]).map(c => ({ ...c, amount_paise: Number(c.amount_paise) }))
+  }, [])
 
   // ── Achievements ─────────────────────────────────────────────────────────────
   // Single write path for every unlock, whichever evaluation mode found it (see
@@ -2975,6 +3070,7 @@ export function useSupabaseData(userId: string) {
     addEvent, updateEvent, deleteEvent, linkTransactionsToEvent,
     addMaster, updateMaster, deleteMaster, fetchMasterSpend,
     addGoal, updateGoal, deleteGoal, addGoalSavings,
+    createChallenge, completeChallengeCells, undoChallengeCell, updateChallenge, fetchChallengeCells,
     addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout,
     changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, refreshEmergencyFund, fetchEssentialSpend, fetchRecentEmergencyUse,
     updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion,

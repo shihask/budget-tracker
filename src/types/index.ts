@@ -215,6 +215,11 @@ export interface Settings {
   notify_commitments?: boolean
   notify_weekly_summary?: boolean
   notify_evening_recap?: boolean
+  // Savings Challenge reminders (global switch; per-challenge settings live on the goal).
+  // Deliberately NOT in DEFAULT_SETTINGS: the column comes with
+  // 20261223000001_savings_challenge.sql (DB default true), and the first-login insert
+  // must not name a column that may not exist yet.
+  notify_savings_challenge?: boolean
   track_savings?: boolean
   track_projects?: boolean
   track_aa_sync?: boolean
@@ -328,7 +333,7 @@ export interface Savings {
   created_at?: string
 }
 
-export type GoalType = 'purchase' | 'savings' | 'event'
+export type GoalType = 'purchase' | 'savings' | 'event' | 'savings_challenge'
 
 export interface Goal {
   id: string
@@ -338,9 +343,36 @@ export interface Goal {
   goal_amount: number
   current_saved: number
   monthly_target: number
-  target_date: string
+  /** The user's deadline. Always set for purchase / savings / event goals; null for a
+   *  savings challenge without one (its projected date is computed, never stored). */
+  target_date: string | null
   created_at: string
   is_active: boolean
+  // ── Savings challenge only (null / defaults on every other goal) ──────────
+  // Written only by the mp_challenge_* RPCs (docs/claude/savings-challenge.md).
+  challenge_start_paise?: number | null
+  challenge_increment_paise?: number | null
+  challenge_cell_count?: number | null
+  cells_per_week?: number | null
+  challenge_start_date?: string | null
+  reminder_enabled?: boolean
+  reminder_time?: string
+  reminder_days?: number[]
+  reminder_tz?: string
+  weekly_summary_enabled?: boolean
+  archived_at?: string | null
+}
+
+/** One cell of a savings challenge. Money in integer paise. */
+export interface SavingsChallengeCell {
+  id: string
+  goal_id: string
+  cell_index: number
+  amount_paise: number
+  saved_on: string | null
+  completed_at: string | null
+  contribution_id: string | null
+  note: string | null
 }
 
 export interface GoalContribution {
@@ -348,7 +380,7 @@ export interface GoalContribution {
   user_id?: string
   goal_id: string
   amount: number
-  source: 'manual' | 'daily_challenge'
+  source: 'manual' | 'daily_challenge' | 'savings_challenge'
   note?: string | null
   created_at: string
 }
@@ -647,7 +679,9 @@ export interface JourneyIncomeItem  { name: string; amount: number }
 export interface JourneyWealthItem  { name: string; type: string; value: number }
 export interface JourneyGoalItem    { name: string; target: number; current: number; pct: number; completed: boolean }
 export interface JourneyMilestone   { emoji: string; text: string; section: 'seed' | 'roots' | 'stem' | 'branch' | 'flower' }
-export interface JourneyFlowItem    { name: string; amount: number }
+/** kind: 'movement' = money actually moved (a savings_contribution / commitment transaction);
+ *  'earmark' = a goal contribution: set aside inside the balance, no account moved. */
+export interface JourneyFlowItem    { name: string; amount: number; kind?: 'movement' | 'earmark' }
 export interface JourneyHealthItem  { label: string; score: number; max: number }
 export type JourneyEventType =
   | 'income' | 'savings' | 'commitment' | 'goal' | 'expense'

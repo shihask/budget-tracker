@@ -5,6 +5,7 @@ describe('parseOpenScreen', () => {
   it('reads a known screen from a relative push url', () => {
     expect(parseOpenScreen('/?open=commitments')).toBe('commitments')
     expect(parseOpenScreen('/?open=analytics-weeks')).toBe('analytics-weeks')
+    expect(parseOpenScreen('/?open=savings-challenge')).toBe('savings-challenge')
   })
 
   it('reads it from a full url with other params', () => {

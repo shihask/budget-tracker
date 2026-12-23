@@ -18,6 +18,7 @@
 | `autopilot_enabled` | boolean | false | AI categorization, opt-in |
 | `dashboard_sections` | json\|null | null | Section order/visibility |
 | `track_savings` | boolean | false | Savings & Investments tracker, opt-in |
+| `notify_savings_challenge` | boolean | true (DB default) | Savings Challenge push switch. **Not** in `DEFAULT_SETTINGS` (`docs/claude/savings-challenge.md`); row shown only with `VITE_SAVINGS_CHALLENGE` |
 | `emergency_target_months` | number | 3 | Emergency Fund target: 3 / 6 / 12 months of essentials (`docs/claude/emergency-fund.md`) |
 | `affordability_snapshot_date` | string\|null | null | Internal — written by `AffordabilityChecker`, not user-facing, no SettingsPage UI |
 | `affordability_snapshot_daily_lifestyle` | number\|null | null | Internal — see above |

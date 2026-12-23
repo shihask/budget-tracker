@@ -33,6 +33,10 @@ import { BorrowingPage } from '@/components/BorrowingPage'
 import { SavingsSection } from '@/components/SavingsSection'
 import { SavingsPage } from '@/components/SavingsPage'
 import { EmergencyFundPage } from '@/components/EmergencyFundPage'
+import { SAVINGS_CHALLENGE_ENABLED } from '@/features/savings-challenge/lib/flag'
+import { SavingsChallengePage } from '@/features/savings-challenge/components/SavingsChallengePage'
+import { ChallengeCreateSheet } from '@/features/savings-challenge/components/ChallengeCreateSheet'
+import { acceptsFreeformContribution } from '@/lib/goals'
 import { useEmergencyTarget } from '@/hooks/useEmergencyTarget'
 import { emergencyBacking, emergencyTileHint } from '@/lib/emergency-fund'
 import { createDeferredAlerts } from '@/lib/deferred-alerts'
@@ -379,6 +383,9 @@ function AppContent({ session }: { session: Session }) {
   // The Emergency Fund page. The reserve changes only through its ledger RPCs
   // (docs/claude/emergency-fund.md) — never updateSettings.
   const [emergencyFundOpen, setEmergencyFundOpen] = useState(false)
+  // Savings Challenge (VITE_SAVINGS_CHALLENGE): create sheet + the open challenge's page.
+  const [challengeCreateOpen, setChallengeCreateOpen] = useState(false)
+  const [challengePageId, setChallengePageId] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const [excludePromptTxnId, setExcludePromptTxnId] = useState<string | null>(null)
   const [receiptRetry, setReceiptRetry] = useState<{ transaction: Transaction; receipt: PickedReceipt; message: string } | null>(null)
@@ -418,7 +425,7 @@ function AppContent({ session }: { session: Session }) {
     return () => { cancelled = true }
   }, [session.user.id])
 
-  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, loadSuggestionHistory, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency, changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, fetchEssentialSpend, fetchRecentEmergencyUse } = useSupabaseData(session.user.id)
+  const { state, loading, usingSupabase, allTransactionsLoaded, loadingMore, loadMoreTransactions, refetchAccountsAndRecentTransactions, offlineQueue, saveOfflineTransactions, discardOfflineTransaction, addTransaction, deleteTransaction, updateTransaction, addSplitTransaction, updateSplitGroup, deleteSplitGroup, deleteSplitLeg, uploadReceipt, removeReceipt, getReceiptUrl, updateSettings, updateForecastSettings, updateBudgetStrategySettings, addAccount, deleteAccount, updateAccount, adjustBalance, addGroup, updateGroup, deleteGroup, toggleGroupVisibility, addCategory, updateCategory, deleteCategory, toggleCategoryVisibility, updateCategoryBucket, addCreditCard, updateCreditCard, deleteCreditCard, payCreditCardBill, transferCardToBank, adjustCreditCardBalance, fetchCardHistory, fetchEventLedger, searchTransactions, loadSuggestionHistory, addBorrowing, updateBorrowing, deleteBorrowing, recordBorrowingPayment, reversePayment, addCommitment, updateCommitment, deleteCommitment, markCommitmentPaid, addGoal, updateGoal, deleteGoal, addGoalSavings, createChallenge, completeChallengeCells, undoChallengeCell, updateChallenge, fetchChallengeCells, addSavings, updateSavings, deleteSavings, recordContribution, updateSavingsValue, recordSavingsPayout, revertSavingsPayout, addPlannedExpense, updatePlannedExpense, deletePlannedExpense, addEvent, updateEvent, deleteEvent, linkTransactionsToEvent, addMaster, updateMaster, deleteMaster, fetchMasterSpend, updateChallengeResult, excludeChallengeTransaction, toggleChallengeExclusion, unlockAchievement, recordReflection, addHabit, setHabitStatus, recordHabitCompletion, applyHabitCatchUp, fetchHabitCompletions, fetchHabitConsistency, changeEmergencyFund, setEmergencyUse, fetchEmergencyLedger, fetchEmergencyUse, fetchEssentialSpend, fetchRecentEmergencyUse } = useSupabaseData(session.user.id)
   // Emergency fund target + coverage: one source for the tile and the page.
   const emergencyTarget = useEmergencyTarget(state, fetchEssentialSpend, fetchRecentEmergencyUse, !loading)
 
@@ -736,6 +743,13 @@ function AppContent({ session }: { session: Session }) {
       case 'credit-cards': setCreditCardsOpen(true); break
       case 'notifications': setNotificationsOpen(true); break
       case 'household': if (HOUSEHOLD_ENABLED && !guest) setHouseholdOpen(true); break
+      case 'savings-challenge': {
+        // One active challenge → its page; several → the dashboard, where the Goals card lists them.
+        if (!SAVINGS_CHALLENGE_ENABLED) break
+        const live = state.goals.filter(g => g.goal_type === 'savings_challenge' && g.is_active)
+        if (live.length === 1) setChallengePageId(live[0].id)
+        break
+      }
       case 'analytics-trend': openAnalytics('trend'); break
       case 'analytics-weeks': openAnalytics('weeks'); break
       case 'analytics-category': openAnalytics('category'); break
@@ -1189,6 +1203,8 @@ function AppContent({ session }: { session: Session }) {
                         onUpdateSettings={updateSettings}
                         prefillGoal={prefillGoal}
                         onPrefillConsumed={() => setPrefillGoal(null)}
+                        onStartChallenge={SAVINGS_CHALLENGE_ENABLED ? () => setChallengeCreateOpen(true) : undefined}
+                        onOpenChallenge={SAVINGS_CHALLENGE_ENABLED ? g => setChallengePageId(g.id) : undefined}
                       />
                       break
                     case 'recent_txns':
@@ -1761,6 +1777,8 @@ function AppContent({ session }: { session: Session }) {
             onNotifyCommitments={v => updateSettings({ notify_commitments: v })}
             onNotifyWeeklySummary={v => updateSettings({ notify_weekly_summary: v })}
             onNotifyEveningRecap={v => updateSettings({ notify_evening_recap: v })}
+            notifySavingsChallenge={SAVINGS_CHALLENGE_ENABLED ? (state.settings.notify_savings_challenge ?? true) : undefined}
+            onNotifySavingsChallenge={SAVINGS_CHALLENGE_ENABLED ? v => updateSettings({ notify_savings_challenge: v }) : undefined}
             onDashboardLayout={() => setLayoutOpen(true)}
             onExportData={() => exportAllData(session.user.id, session.user.email ?? undefined)}
             onClose={() => setSettingsOpen(false)}
@@ -1865,6 +1883,35 @@ function AppContent({ session }: { session: Session }) {
             onTargetMonths={m => updateSettings({ emergency_target_months: m })}
           />
         )}
+        {SAVINGS_CHALLENGE_ENABLED && challengeCreateOpen && (
+          <ChallengeCreateSheet
+            open={challengeCreateOpen}
+            onClose={() => setChallengeCreateOpen(false)}
+            onCreate={createChallenge}
+            onCreated={g => { setChallengeCreateOpen(false); setChallengePageId(g.id) }}
+            notificationsEnabled={state.settings.notifications_enabled ?? false}
+          />
+        )}
+        {SAVINGS_CHALLENGE_ENABLED && challengePageId && (() => {
+          // Read from state.goals each render, so current_saved and settings stay live;
+          // an archived or deleted challenge leaves state.goals and the page closes.
+          const challengePageGoal = state.goals.find(g => g.id === challengePageId)
+          return challengePageGoal ? (
+          <SavingsChallengePage
+            key={challengePageGoal.id}
+            open
+            goal={challengePageGoal}
+            onClose={() => setChallengePageId(null)}
+            onSwipeProgress={setSwipePct}
+            fetchCells={fetchChallengeCells}
+            onComplete={completeChallengeCells}
+            onUndo={undoChallengeCell}
+            onUpdate={updateChallenge}
+            onDelete={deleteGoal}
+            notificationsEnabled={state.settings.notifications_enabled ?? false}
+          />
+          ) : null
+        })()}
         {achievementsOpen && <AchievementsPage open={achievementsOpen} onClose={() => setAchievementsOpen(false)} state={state} onSwipeProgress={setSwipePct} />}
 
         {habitsOpen && <HabitsPage open={habitsOpen} onClose={() => setHabitsOpen(false)} state={state} onAddHabit={async (form) => { await addHabit(form) }} onSetHabitStatus={setHabitStatus} onSwipeProgress={setSwipePct} />}
@@ -1879,7 +1926,7 @@ function AppContent({ session }: { session: Session }) {
         {/* Daily Challenge → Goal Contribution modal */}
         <BottomSheet open={!!challengeWin} onClose={() => setChallengeWin(null)} zIndex={500}>
           {challengeWin && (() => {
-            const activeGoals = state.goals.filter(g => g.is_active && g.current_saved < g.goal_amount)
+            const activeGoals = state.goals.filter(g => g.is_active && g.current_saved < g.goal_amount && acceptsFreeformContribution(g))
             const inputAmt = evaluateAmountExpression(challengeWinInput)
             const validAmt = inputAmt !== null && inputAmt > 0 ? Math.round(inputAmt) : Math.round(challengeWin.amount)
             return (
@@ -1934,7 +1981,7 @@ function AppContent({ session }: { session: Session }) {
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
                       {activeGoals.slice(0, 4).map(goal => {
-                        const cfg = { purchase: '#EF4444', savings: '#10B981', event: '#F59E0B' }[goal.goal_type]
+                        const cfg = { purchase: '#EF4444', savings: '#10B981', event: '#F59E0B', savings_challenge: '#10B981' }[goal.goal_type]
                         return (
                           <button
                             key={goal.id}

@@ -1,7 +1,7 @@
 import {
   Banknote, CalendarClock, CalendarHeart, ChartColumn, ChartPie, ContactRound, CreditCard, HandCoins,
   House, Layers, LayoutDashboard, Leaf, NotebookPen, PiggyBank, Plus, Receipt, Settings, ShoppingCart,
-  ShieldPlus, Sprout, Tag, Target, TrendingUp, Users, UsersRound, Wallet,
+  ShieldPlus, Sprout, Tag, Target, TrendingUp, Users, UsersRound, Wallet, Grid3x3,
   BookOpen, Gift, Heart, Plane, ShoppingBag, ShoppingBasket, Star, Utensils, Wrench, Zap,
   type LucideIcon,
 } from 'lucide-react'
@@ -17,6 +17,7 @@ import type { DashboardSectionId } from '@/types'
 export type FeatureKey =
   | DashboardSectionId
   | 'transactions' | 'emergency_fund' | 'household' | 'grow' | 'plant' | 'masters' | 'categories' | 'settings' | 'create'
+  | 'savings_challenge'
 
 export const FEATURE_ICONS: Record<FeatureKey, LucideIcon> = {
   // Places in the Navigation menu
@@ -37,6 +38,7 @@ export const FEATURE_ICONS: Record<FeatureKey, LucideIcon> = {
   categories:      Tag,
   settings:        Settings,
   create:          Plus,
+  savings_challenge: Grid3x3,   // the Savings Challenge goal type, its page and its push
   // Dashboard sections
   hero:            LayoutDashboard,
   kakeibo:         NotebookPen,

@@ -53,6 +53,7 @@ PWA, mobile-first, single-column layout (max ~720px on desktop)
 | Kakeibo reflection + workspace | `docs/claude/kakeibo.md` |
 | Household (shared finances) | `docs/claude/household.md` |
 | Emergency Fund ledger, "Paid from emergency fund" | `docs/claude/emergency-fund.md` |
+| Savings Challenge goal type (cells, Smart Save, reminders; flag `VITE_SAVINGS_CHALLENGE`) | `docs/claude/savings-challenge.md` |
 
 New feature with non-obvious rules → write its own `docs/claude/<feature>.md` and add a row here; keep this file short.
 
