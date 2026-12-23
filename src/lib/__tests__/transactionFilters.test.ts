@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_TXN_FILTERS, narrowsTransactions, escapeIlike, mergeLoadedWins, filterAndSortTransactions,
+  mastersMatchingSearch, quotePostgrest,
 } from '@/lib/transactionFilters'
-import type { Transaction } from '@/types'
+import type { Master, Transaction } from '@/types'
 
 const tx = (p: Partial<Transaction>): Transaction => ({
   id: 'x', user_id: 'u', transaction_date: '2026-09-01', description: '', amount: 100,
@@ -59,5 +60,39 @@ describe('mergeLoadedWins', () => {
     const loaded = [tx({ id: 'a' })]
     expect(mergeLoadedWins(loaded, [])).toBe(loaded)
     expect(mergeLoadedWins(loaded, [tx({ id: 'a' })])).toBe(loaded)
+  })
+})
+
+describe('search by person / merchant', () => {
+  const m = (id: string, name: string): Master =>
+    ({ id, name, display_name: name, type: 'person', category_id: null, phone: null, photo_url: null, notes: null } as Master)
+  const masters = [m('rahul', 'Rahul'), m('zom', 'Zomato')]
+
+  it('resolves masters by a case-insensitive name substring', () => {
+    expect(mastersMatchingSearch(masters, ' rah ')).toEqual(['rahul'])
+    expect(mastersMatchingSearch(masters, 'o')).toEqual(['zom'])
+    expect(mastersMatchingSearch(masters, '  ')).toEqual([])
+  })
+
+  it('matches a row by its tagged master even when the description does not', () => {
+    const rows = [
+      tx({ id: 'dinner', description: 'Dinner', master_id: 'rahul' }),
+      tx({ id: 'lunch', description: 'Lunch with Rahul' }),
+      tx({ id: 'other', description: 'Petrol', master_id: 'zom' }),
+    ]
+    const ids = filterAndSortTransactions(rows, [], { ...DEFAULT_TXN_FILTERS, search: 'rahul' }, 'date_desc', masters).map(t => t.id)
+    expect(ids.sort()).toEqual(['dinner', 'lunch'])
+  })
+
+  it('falls back to description only when no masters are given', () => {
+    const rows = [tx({ id: 'dinner', description: 'Dinner', master_id: 'rahul' })]
+    expect(filterAndSortTransactions(rows, [], { ...DEFAULT_TXN_FILTERS, search: 'rahul' }, 'date_desc')).toEqual([])
+  })
+})
+
+describe('quotePostgrest', () => {
+  it('quotes and escapes for an or=() list', () => {
+    expect(quotePostgrest('%a,b.c(d)%')).toBe('"%a,b.c(d)%"')
+    expect(quotePostgrest('say "hi" \\% x')).toBe('"say \\"hi\\" \\\\% x"')
   })
 })

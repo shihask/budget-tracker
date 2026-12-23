@@ -301,8 +301,8 @@ export function TransactionsPage({ state, onDelete, onUpdate, onClose, onSwipePr
   const serverAnswered = searchStatus === 'complete' || searchStatus === 'truncated'
 
   const filtered = useMemo(
-    () => filterAndSortTransactions(searchRows, state.categories, filters, sortKey),
-    [searchRows, state.categories, filters, sortKey])
+    () => filterAndSortTransactions(searchRows, state.categories, filters, sortKey, state.masters),
+    [searchRows, state.categories, filters, sortKey, state.masters])
 
   // Sums the raw legs, not the group entries — correct as-is because it runs
   // before grouping, where a split is still N ordinary rows.

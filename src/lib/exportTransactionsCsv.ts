@@ -3,13 +3,15 @@ import { fetchAllPages } from '@/lib/supabasePagination'
 import { toCsv } from '@/lib/csvUtils'
 import { catById } from '@/lib/data'
 import { filterAndSortTransactions, type TransactionFilterState, type TxnSortKey } from '@/lib/transactionFilters'
-import type { Account, Category, CreditCard, LifeEvent, Transaction, TransactionType } from '@/types'
+import type { Account, Category, CreditCard, LifeEvent, Master, Transaction, TransactionType } from '@/types'
 
 export interface ExportLookupData {
   categories: Category[]
   accounts: Account[]
   creditCards: CreditCard[]
   events: LifeEvent[]
+  /** People / merchants — the search box also matches a row's tagged master. */
+  masters: Master[]
 }
 
 const TXN_TYPE_LABELS: Record<TransactionType, string> = {
@@ -61,7 +63,7 @@ export async function buildTransactionsCsv(
   sortKey: TxnSortKey,
 ): Promise<TransactionsCsv> {
   const allTransactions = await fetchAllPages<Transaction>('transactions', userId, 'transaction_date')
-  const rows = filterAndSortTransactions(allTransactions, lookup.categories, filters, sortKey)
+  const rows = filterAndSortTransactions(allTransactions, lookup.categories, filters, sortKey, lookup.masters)
 
   const catMap = catById(lookup.categories)
   const accountNames = nameById(lookup.accounts)

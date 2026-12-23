@@ -6,7 +6,8 @@ Moved verbatim from CLAUDE.md (2026-11-26). Read before changing this area.
 `state.transactions` is only the latest 200 rows (more on scroll). With any narrowing filter
 (`narrowsTransactions`) and history not fully loaded, `useTransactionSearch` calls
 `searchTransactions` (useSupabaseData), which asks the DB for a **superset** of matches (ILIKE on
-description, account/category/group/event/date), capped at `SEARCH_MAX_ROWS`. The page then runs
+description OR `master_id` in the people/merchants whose name matches, account/category/group/event/date),
+capped at `SEARCH_MAX_ROWS`. The page then runs
 the same `filterAndSortTransactions` over loaded ∪ fetched (`mergeLoadedWins`, loaded row wins),
 so `transactionFilters.ts` stays the one definition of a match — the SQL may be looser, never
 stricter. The header says "searching all…" / "first 5,000 matches" / "latest N only" (failed);
@@ -22,3 +23,11 @@ API from `noreply@moneyplant.online`.
   being an open relay; don't add a "send to" field without rethinking abuse.
 - 10 sends/user/UTC day (`statement_email_sends`, service-role only, RLS on with no policies), 5 MB CSV cap.
 - Secret `BREVO_API_KEY` — a Brevo **API** key, not the SMTP key Supabase Auth uses.
+
+## Search text matches people & merchants too
+The search box matches a row's `description` **or** its tagged master (person/merchant) by name
+(`mastersMatchingSearch`). `filterAndSortTransactions` takes `masters` as its 5th argument — pass
+`state.masters` wherever the user's search text applies (page, export sheet, CSV lookup), or the
+master half silently drops. Server side, `searchTransactions` resolves the ids from
+`stateRef.current.masters` and sends one `or=(description.ilike."…",master_id.in.(…))`
+(`quotePostgrest` for the quoted value). Rows tagged with a soft-deleted master match by description only.

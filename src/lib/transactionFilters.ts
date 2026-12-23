@@ -1,6 +1,6 @@
 import { catById } from '@/lib/data'
 import { txTime } from '@/lib/utils'
-import type { Category, Transaction } from '@/types'
+import type { Category, Master, Transaction } from '@/types'
 
 export type TxnSortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
 
@@ -43,16 +43,32 @@ const SORT_COMPARATORS: Record<TxnSortKey, (a: Transaction, b: Transaction) => n
   amount_asc: (a, b) => a.amount - b.amount,
 }
 
+/** Ids of the people / merchants whose name contains `term` (case-insensitive).
+ *  The search box matches a transaction's description OR its tagged master, so
+ *  "rahul" finds every row tagged Rahul even when the description says "Dinner".
+ *  Only live masters are held in state, so a row tagged with a deleted one is
+ *  found by its description alone. */
+export function mastersMatchingSearch(masters: Master[], term: string): string[] {
+  const q = term.trim().toLowerCase()
+  if (!q) return []
+  return masters.filter(m => (m.display_name || m.name).toLowerCase().includes(q)).map(m => m.id)
+}
+
 export function filterAndSortTransactions(
   transactions: Transaction[],
   categories: Category[],
   filters: TransactionFilterState,
   sortKey: TxnSortKey,
+  masters: Master[] = [],
 ): Transaction[] {
   const catMap = catById(categories)
   let txns = [...transactions]
   if (!filters.showSystemTxns) txns = txns.filter(t => t.transaction_type !== 'opening_balance' && t.transaction_type !== 'balance_adjustment' && t.transaction_type !== 'cc_opening_balance' && t.transaction_type !== 'cc_balance_adjustment')
-  if (filters.search.trim()) txns = txns.filter(t => t.description.toLowerCase().includes(filters.search.toLowerCase()))
+  if (filters.search.trim()) {
+    const q = filters.search.toLowerCase()
+    const masterIds = new Set(mastersMatchingSearch(masters, filters.search))
+    txns = txns.filter(t => t.description.toLowerCase().includes(q) || (!!t.master_id && masterIds.has(t.master_id)))
+  }
   if (filters.account !== 'all') txns = txns.filter(t => t.from_account_id === filters.account || t.credit_card_id === filters.account)
   if (filters.category !== 'all') txns = txns.filter(t => t.category_id === filters.category)
   if (filters.group !== 'all') txns = txns.filter(t => catMap[t.category_id!]?.group_name === filters.group)
@@ -90,6 +106,10 @@ export const narrowsTransactions = (f: TransactionFilterState): boolean =>
 /** Escapes ILIKE's wildcards so "50%" or "a_b" match literally — the client
  *  check is a plain substring, and the server must never be narrower than it. */
 export const escapeIlike = (s: string): string => s.replace(/[\\%_]/g, ch => `\\${ch}`)
+
+/** A value for a PostgREST `or=(...)` list: double-quoted so commas, dots and
+ *  parentheses stay literal, with `\` and `"` backslash-escaped. */
+export const quotePostgrest = (s: string): string => `"${s.replace(/[\\"]/g, ch => `\\${ch}`)}"`
 
 /** Loaded ∪ fetched, loaded row winning on an id clash — it carries edits made
  *  this session that a slower fetch may predate. Returns `loaded` itself when

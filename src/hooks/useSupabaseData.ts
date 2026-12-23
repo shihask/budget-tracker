@@ -15,7 +15,7 @@ import { executeTransaction } from '@/lib/execute-transaction'
 import { ShareNotConfirmedError } from '@/features/household/lib/share'
 import { paidForChoices, type PaidSchedule } from '@/lib/recurring'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
-import { amountBounds, escapeIlike, SEARCH_MAX_ROWS, type TransactionFilterState } from '@/lib/transactionFilters'
+import { amountBounds, escapeIlike, mastersMatchingSearch, quotePostgrest, SEARCH_MAX_ROWS, type TransactionFilterState } from '@/lib/transactionFilters'
 import { createHistoryLoader, reconcileHistory, SUGGESTION_COLUMNS, HISTORY_DAYS, HISTORY_MAX_ROWS, type HistoryLoader, type SuggestionRow } from '@/lib/quick-suggest'
 import {
   readQueue, updateQueue, buildQueueItem, toPendingTransaction, applyQueuedDeltas, reconcileQueue,
@@ -2609,7 +2609,15 @@ export function useSupabaseData(userId: string) {
         .select('*, category:categories(*)')
         .eq('user_id', userId)
       const term = filters.search.trim()
-      if (term) q = q.ilike('description', `%${escapeIlike(term)}%`)
+      if (term) {
+        // Description OR a tagged person / merchant whose name matches — the same
+        // rule filterAndSortTransactions applies, so the server stays a superset.
+        const masterIds = mastersMatchingSearch(stateRef.current.masters, term)
+        const pattern = `%${escapeIlike(term)}%`
+        q = masterIds.length
+          ? q.or(`description.ilike.${quotePostgrest(pattern)},master_id.in.(${masterIds.join(',')})`)
+          : q.ilike('description', pattern)
+      }
       if (filters.account !== 'all') q = q.or(`from_account_id.eq.${filters.account},credit_card_id.eq.${filters.account}`)
       if (filters.category !== 'all') q = q.eq('category_id', filters.category)
       if (groupCategoryIds) q = q.in('category_id', groupCategoryIds)

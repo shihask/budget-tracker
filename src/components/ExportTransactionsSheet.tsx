@@ -47,8 +47,8 @@ export function ExportTransactionsSheet({ open, onClose, state, userId, userEmai
   const groups = state.groups
 
   const matched = useMemo(
-    () => filterAndSortTransactions(state.transactions, state.categories, filters, sortKey),
-    [state.transactions, state.categories, filters, sortKey]
+    () => filterAndSortTransactions(state.transactions, state.categories, filters, sortKey, state.masters),
+    [state.transactions, state.categories, filters, sortKey, state.masters]
   )
 
   const filterSummary = useMemo(() => {
@@ -74,7 +74,7 @@ export function ExportTransactionsSheet({ open, onClose, state, userId, userEmai
 
   const resetFilters = () => setFilters(DEFAULT_TXN_FILTERS)
 
-  const lookup: ExportLookupData = { categories: state.categories, accounts: state.accounts, creditCards, events: state.events }
+  const lookup: ExportLookupData = { categories: state.categories, accounts: state.accounts, creditCards, events: state.events, masters: state.masters }
   const plural = (n: number) => `${n} transaction${n === 1 ? '' : 's'}`
 
   const handleExport = async () => {

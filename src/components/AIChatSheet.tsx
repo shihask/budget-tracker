@@ -1463,7 +1463,7 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     if (action.type === 'export_transactions') {
       await exportTransactionsCsv(
         userId,
-        { categories: state.categories, accounts: state.accounts, creditCards: state.credit_cards ?? [], events: state.events },
+        { categories: state.categories, accounts: state.accounts, creditCards: state.credit_cards ?? [], events: state.events, masters: state.masters },
         action.filters,
         action.sortKey,
       )
