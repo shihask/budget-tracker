@@ -105,4 +105,4 @@ A receipt photo comes from the Smart Input camera button, a pasted image, or the
   - The user has already entered something: show "From the receipt: … Tap to fill", never overwrite.
 - **Status line** under Smart Input (never inside More options): reading, tap to fill, check the details, couldn't read (`extractReceiptWithAI` returned null), not a receipt (everything empty), attach error, or Mint AI off.
 - A new photo, removing the photo, or reopening the sheet cancels a running scan (generation counter), so a late result never fills the wrong form.
-- Mint chat's receipt flow still uses the shop name as the description.
+- **Mint chat's receipt card** can only tag a saved merchant, never offer a new one, so it uses `receiptDescriptionKeepingShop`: the items alone when a saved merchant matched (shown on a Merchant row and tagged), otherwise "Tea, Idly, Egg puffs at UL Cyber Park Food Court" so an unsaved shop isn't lost. The bank-SMS card is unchanged.

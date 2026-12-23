@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { receiptDescription, tidyReceiptItem, RECEIPT_DESCRIPTION_MAX_CHARS } from '../receipt'
+import { receiptDescription, receiptDescriptionKeepingShop, tidyReceiptItem, RECEIPT_DESCRIPTION_MAX_CHARS } from '../receipt'
 
 describe('receiptDescription', () => {
   it('names the items bought', () => {
@@ -31,6 +31,21 @@ describe('receiptDescription', () => {
   it('keeps one item even when it alone is long', () => {
     const one = 'A'.repeat(80) + 'b'
     expect(receiptDescription([one, 'Tea'], null)).toBe(`${one} +1 more`)
+  })
+})
+
+describe('receiptDescriptionKeepingShop', () => {
+  const items = ['Tea', 'Idly', 'Egg puffs']
+  it('names only the items when the shop is a saved merchant (it gets tagged)', () => {
+    expect(receiptDescriptionKeepingShop(items, 'UL Cyber Park Food Court', true)).toBe('Tea, Idly, Egg puffs')
+  })
+  it('keeps an unsaved shop in the text', () => {
+    expect(receiptDescriptionKeepingShop(items, 'UL Cyber Park Food Court', false)).toBe('Tea, Idly, Egg puffs at UL Cyber Park Food Court')
+  })
+  it('falls back to the shop with no items, and to the items with no shop', () => {
+    expect(receiptDescriptionKeepingShop([], 'DMart', false)).toBe('DMart')
+    expect(receiptDescriptionKeepingShop(items, null, false)).toBe('Tea, Idly, Egg puffs')
+    expect(receiptDescriptionKeepingShop([], '  ', false)).toBeNull()
   })
 })
 

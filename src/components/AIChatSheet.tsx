@@ -7,6 +7,7 @@ import { parseExpenseWithAI, extractReceiptWithAI, aiUsagePatch, type AIReceiptE
 import { compressImage, type PickedReceipt } from '@/lib/imageCompress'
 import { localIso, round2 } from '@/lib/utils'
 import { matchMasterByName, masterById } from '@/lib/masters'
+import { receiptDescriptionKeepingShop } from '@/lib/receipt'
 import { forSpendAnalytics, spendAmount, isReimbursement } from '@/lib/reimbursements'
 import { ringFencedEventIds, countsTowardBudget, eventSpent } from '@/lib/events'
 import { MintAnimation } from './MintAnimation'
@@ -825,8 +826,9 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     if (activeGoals.length > 0) {
       parts.push(`Goals: ${activeGoals.slice(0, CTX_LIMITS.goals).map(g => {
         const pct = g.goal_amount > 0 ? Math.round((g.current_saved / g.goal_amount) * 100) : 0
-        const tDate = new Date(g.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
-        return `${g.name}(${g.goal_type}) ${pct}% · ₹${g.current_saved.toLocaleString()}/${g.goal_amount.toLocaleString()} by ${tDate}`
+        // A savings challenge may have no deadline (target_date null).
+        const tDate = g.target_date ? new Date(g.target_date + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : null
+        return `${g.name}(${g.goal_type}) ${pct}% · ₹${g.current_saved.toLocaleString()}/${g.goal_amount.toLocaleString()}${tDate ? ` by ${tDate}` : ', no deadline'}`
       }).join(' | ')}`)
     }
   }
@@ -1644,22 +1646,25 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
       const category = result.category
         ? state.categories.find(cat => cat.name.toLowerCase() === result.category!.toLowerCase())
         : null
+      // `merchant` is the shop; `description` is the same value from older Edge Function builds.
+      const shop = result.merchant ?? result.description
+      const master = matchMasterByName(state.masters, shop)
       const leadIn = result.confidence === 'high'
-        ? "🧾 Receipt detected — here's what I found:"
-        : "🧾 I found a receipt, but I'm not fully confident — please review before saving:"
+        ? "Receipt detected — here's what I found:"
+        : "I found a receipt, but I'm not fully confident — please review before saving:"
       setMessages(m => [...m, {
         role: 'ai',
         text: leadIn,
         receiptPrompt: {
           receipt,
-          description: result.description ?? 'Receipt',
+          // What was bought; the shop stays in the text unless a saved merchant tags it.
+          description: receiptDescriptionKeepingShop(result.items, shop, !!master) ?? 'Receipt',
           amount,
           transactionDate: result.transaction_date ?? localIso(new Date()),
           categoryId: category?.id ?? null,
           categorySuggestion: !category ? (result.suggestion ?? null) : null,
           accountId: allAccObjs[0]?.id ?? '',
-          // `merchant` is the Edge Function's alias of the cleaned description.
-          masterId: matchMasterByName(state.masters, result.merchant ?? result.description)?.id ?? null,
+          masterId: master?.id ?? null,
           confidence: result.confidence,
         },
       }])
@@ -2422,8 +2427,17 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                         <span style={{ font: '600 12px Plus Jakarta Sans', color: c.accent }}>From bank SMS</span>
                       </div>
                     )}
+                    {rp.receipt && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                        <Camera size={13} color={c.accent} strokeWidth={2.2} />
+                        <span style={{ font: '600 12px Plus Jakarta Sans', color: c.accent }}>From receipt photo</span>
+                      </div>
+                    )}
+                    {/* "Description", not "Merchant": a receipt's text now names what
+                        was bought. The merchant, when a saved one matched, is shown
+                        on its own row since that is what gets tagged. */}
                     <div style={rowStyle}>
-                      <span style={labelStyle}>Merchant</span>
+                      <span style={labelStyle}>Description</span>
                       <input
                         type="text"
                         value={rp.description}
@@ -2431,6 +2445,14 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                         style={{ ...editableStyle, flex: 1 }}
                       />
                     </div>
+                    {masterById(state.masters, rp.masterId) && (
+                      <div style={rowStyle}>
+                        <span style={labelStyle}>Merchant</span>
+                        <span style={{ ...valueStyle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                          {masterById(state.masters, rp.masterId)!.name}
+                        </span>
+                      </div>
+                    )}
                     <div style={rowStyle}>
                       <span style={labelStyle}>Amount</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -2498,8 +2520,9 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                       )}
                     </div>
                     {rp.confidence === 'low' && (
-                      <div style={{ font: '600 11px Plus Jakarta Sans', color: '#D97706', marginTop: 6 }}>
-                        ⚠️ Low confidence — please review before saving.
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, font: '600 11px Plus Jakarta Sans', color: '#D97706', marginTop: 6 }}>
+                        <AlertTriangle size={12} color="#D97706" strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                        Low confidence — please review before saving.
                       </div>
                     )}
                     <button

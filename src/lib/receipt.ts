@@ -39,3 +39,19 @@ export function receiptDescription(items: readonly string[] | null | undefined, 
   while (n > 1 && build(n).length > RECEIPT_DESCRIPTION_MAX_CHARS) n--
   return build(n)
 }
+
+/** For a surface that can only TAG a saved merchant, never offer a new one
+ *  (Mint chat's receipt card). A shop with no saved merchant behind it would be
+ *  lost if the description held only the items, so it is kept in the text:
+ *  "Tea, Idly, Egg puffs at UL Cyber Park Food Court". */
+export function receiptDescriptionKeepingShop(
+  items: readonly string[] | null | undefined,
+  shop: string | null | undefined,
+  shopIsSavedMerchant: boolean,
+): string | null {
+  const shopName = shop?.trim() || null
+  const fromItems = receiptDescription(items, null)
+  if (!fromItems) return shopName
+  if (!shopName || shopIsSavedMerchant) return fromItems
+  return `${fromItems} at ${shopName}`
+}
