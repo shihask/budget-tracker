@@ -27,6 +27,11 @@ imports it.
   date.
 - **Display**: period ranges show `periodStart – periodEnd`, while titles, chips and "Bills on" show
   `statementDate`. The tile's CYCLE box and "unbilled since" come from `openCycleStart()`.
+- **Adjustments are listed apart from purchases.** On the details page, `cc_balance_adjustment` /
+  `cc_opening_balance` rows get their own Adjustments section (`getStatementAdjustments`, signed by
+  `adjustmentDelta`, the same rule `sumWindow` uses). They never enter the Purchases list or count.
+  The footer's Adjustments figure may be larger than the listed rows: unabsorbed refund credit is in
+  it and has no row.
 - **`cycle_start_day` is derived** (`cycleStartDayFor`), written by the card form and onboarding, and
   read by no maths. The form has no Cycle Start input.
 - **Flipping the flag recomputes history.** Past bill-day rows move to the next statement, and

@@ -115,10 +115,8 @@ function sumWindow(mine: Transaction[], start: string, end: string): { purchases
     if (t.transaction_date < start || t.transaction_date > end) continue
     if (CC_CHARGE_TYPES.has(t.transaction_type)) {
       purchases += t.amount
-    } else if (t.transaction_type === 'cc_opening_balance') {
-      adjustments += t.amount
-    } else if (t.transaction_type === 'cc_balance_adjustment') {
-      adjustments += t.is_credit ? t.amount : -t.amount
+    } else {
+      adjustments += adjustmentDelta(t)
     }
   }
   return { purchases, adjustments }
@@ -314,8 +312,8 @@ function allocateCredits(statements: Statement[], mine: Transaction[]): Map<stri
  * The charges that made up a statement — expense, commitment and card-to-bank transfers, newest first.
  *
  * Reconciliation rows (cc_balance_adjustment, cc_opening_balance) are deliberately excluded: they are
- * summed into `statement.adjustments` and shown as a single footer line, so a manual balance
- * correction never appears in the user's purchase history. These rows therefore sum exactly to
+ * summed into `statement.adjustments` and listed in their own Adjustments section
+ * (`getStatementAdjustments`), so a manual balance correction never appears in the user's purchase history. These rows therefore sum exactly to
  * `statement.purchases`, which is what lets the details footer reconcile.
  *
  * Bounds match buildStatements exactly — inclusive at both ends.
@@ -328,6 +326,39 @@ export function getStatementTransactions(
     .filter(t =>
       t.credit_card_id === statement.cardId &&
       CC_CHARGE_TYPES.has(t.transaction_type) &&
+      t.transaction_date >= statement.periodStart &&
+      t.transaction_date <= statement.periodEnd,
+    )
+    .sort((a, b) =>
+      b.transaction_date.localeCompare(a.transaction_date) ||
+      (b.created_at ?? '').localeCompare(a.created_at ?? ''),
+    )
+}
+
+/** A reconciliation row's signed effect on what the card owes: + raises the bill, − lowers it.
+ *  The same sign rule as `sumWindow`. */
+export function adjustmentDelta(t: Pick<Transaction, 'transaction_type' | 'amount' | 'is_credit'>): number {
+  if (t.transaction_type === 'cc_opening_balance') return t.amount
+  if (t.transaction_type === 'cc_balance_adjustment') return t.is_credit ? t.amount : -t.amount
+  return 0
+}
+
+/**
+ * The reconciliation rows (cc_balance_adjustment, cc_opening_balance) in a statement's window,
+ * newest first — listed under their own heading on the details page, apart from purchases.
+ *
+ * Their signed sum (`adjustmentDelta`) is the reconciled part of `statement.adjustments`; the rest of
+ * that figure is refund credit that no billed statement absorbed, which has no row of its own here.
+ * Bounds match buildStatements exactly — inclusive at both ends.
+ */
+export function getStatementAdjustments(
+  statement: Pick<Statement, 'cardId' | 'periodStart' | 'periodEnd'>,
+  txns: Transaction[],
+): Transaction[] {
+  return txns
+    .filter(t =>
+      t.credit_card_id === statement.cardId &&
+      (t.transaction_type === 'cc_balance_adjustment' || t.transaction_type === 'cc_opening_balance') &&
       t.transaction_date >= statement.periodStart &&
       t.transaction_date <= statement.periodEnd,
     )

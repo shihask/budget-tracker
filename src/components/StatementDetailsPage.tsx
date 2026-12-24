@@ -5,7 +5,7 @@ import { fmt } from '@/lib/utils'
 import { CAT_COLORS } from '@/lib/tokens'
 import { catById } from '@/lib/data'
 import { Card } from './Card'
-import { buildUnbilledCycle, getStatementTransactions } from '@/lib/credit-card-cycles'
+import { adjustmentDelta, buildUnbilledCycle, getStatementAdjustments, getStatementTransactions } from '@/lib/credit-card-cycles'
 import type { UnbilledCycle } from '@/lib/credit-card-cycles'
 import { STATEMENT_STATUS_LABEL, statementPillStyle, stmtDate, stmtPeriod } from './creditCardStatus'
 import { isCardToBankTransfer } from '@/lib/card-transfer'
@@ -134,6 +134,10 @@ export function StatementDetailsPage({ state, card, statements, initialStatement
   const cycle = statement ?? unbilled
   const purchases = useMemo(
     () => getStatementTransactions(cycle, txns),
+    [cycle, txns],
+  )
+  const adjustmentRows = useMemo(
+    () => getStatementAdjustments(cycle, txns),
     [cycle, txns],
   )
 
@@ -357,6 +361,43 @@ export function StatementDetailsPage({ state, card, statements, initialStatement
             })
           )}
         </div>
+
+        {/* Adjustments — the balance corrections behind the footer's Adjustments line, kept apart
+            from Purchases so a correction never reads as spending. */}
+        {adjustmentRows.length > 0 && (
+          <>
+            <div style={{ font: '700 11px Plus Jakarta Sans', color: c.muted, letterSpacing: '0.05em', textTransform: 'uppercase', margin: '4px 2px 8px' }}>
+              Adjustments · {adjustmentRows.length}
+            </div>
+            <div style={{ background: c.surface, borderRadius: 16, border: `1px solid ${c.faint}`, padding: '4px 14px', marginBottom: 12 }}>
+              {adjustmentRows.map((t, i) => {
+                const delta = adjustmentDelta(t)
+                const label = t.transaction_type === 'cc_opening_balance' ? 'Opening balance'
+                  : delta < 0 ? 'Reduces bill' : 'Adds to bill'
+                return (
+                  <div key={t.id} style={{
+                    display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0',
+                    borderBottom: i < adjustmentRows.length - 1 ? `1px solid ${c.faint}` : 'none',
+                  }}>
+                    <div style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: c.surface2, display: 'flex', alignItems: 'center', justifyContent: 'center', font: '800 15px Plus Jakarta Sans', color: c.muted }}>
+                      {t.description.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ font: '700 14px Plus Jakarta Sans', color: c.ink, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.description}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
+                        <span style={{ font: '600 10px Plus Jakarta Sans', color: c.muted, background: c.surface2, borderRadius: 999, padding: '2px 7px' }}>{label}</span>
+                        <span style={{ font: '500 10.5px Plus Jakarta Sans', color: c.muted }}>{stmtDate(t.transaction_date, false)}</span>
+                      </div>
+                    </div>
+                    <div style={{ font: '800 14px Plus Jakarta Sans', color: delta < 0 ? c.good : c.ink, flexShrink: 0 }}>
+                      {delta < 0 ? '−' : '+'}{fmt(Math.abs(delta))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        )}
 
         {/* Footer — reconciles by construction: purchases + adjustments = amount */}
         <div style={{ background: c.surface2, borderRadius: 14, padding: '12px 14px', marginBottom: 12 }}>

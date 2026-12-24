@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildStatements, currentStatementPeriod, getStatementTransactions, buildUnbilledCycle, buildCardCycles, STATEMENT_ARCHIVE_CYCLES, clampedDay, localYmd } from './credit-card-cycles'
+import { buildStatements, currentStatementPeriod, getStatementTransactions, getStatementAdjustments, adjustmentDelta, buildUnbilledCycle, buildCardCycles, STATEMENT_ARCHIVE_CYCLES, clampedDay, localYmd } from './credit-card-cycles'
 import type { CreditCard, Transaction, TransactionType } from '@/types'
 
 function card(over: Partial<CreditCard> = {}): CreditCard {
@@ -211,6 +211,20 @@ describe('statement breakdown (details page)', () => {
     const [latest] = buildStatements(card(), txns, 6, today)
     expect(getStatementTransactions(latest, txns).map(t => t.transaction_date))
       .toEqual(['2026-09-20', '2026-09-12', '2026-09-05'])
+  })
+
+  it('getStatementAdjustments lists the reconciliation rows, signed sum = adjustments', () => {
+    const txns = [
+      tx('2026-09-10', 500),
+      tx('2026-09-14', 200, 'cc_balance_adjustment', { is_credit: false }),
+      tx('2026-09-20', 150, 'cc_balance_adjustment', { is_credit: true }),
+      tx('2026-09-15', 100, 'cc_opening_balance'),
+      tx('2026-09-28', 70, 'cc_balance_adjustment', { is_credit: true }), // next cycle
+    ]
+    const [latest] = buildStatements(card(), txns, 6, today)
+    const rows = getStatementAdjustments(latest, txns)
+    expect(rows.map(t => t.transaction_date)).toEqual(['2026-09-20', '2026-09-15', '2026-09-14'])
+    expect(rows.reduce((s, t) => s + adjustmentDelta(t), 0)).toBe(latest.adjustments)
   })
 
   it('returns [] for a statement with adjustments but no purchases', () => {
