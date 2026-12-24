@@ -106,6 +106,21 @@ and used to record the transfer as a ₹100 expense on the source account.
 - No guessing: only the destination named → ask for the source; two accounts match → ask which.
   Saves `transaction_type: 'transfer'`, `category_id: null`, the same row Quick Add writes.
 
+## Average daily spend & monthly need: the pace card
+"What's my average daily spend?", "how much do I need a month?", Manglish "oru month enik ethra roopa
+venam jeevikan" → `pace` intent (`classifyCfoIntent`, focus daily / monthly / both) → a CFO card.
+The model used to answer by dividing a total itself. It took the salary-cycle total, called it "this
+month", and divided by 30 on the 24th.
+- **One definition:** `src/lib/spend-pace.ts` (`computeSpendPace`), called through `paceFor` by both the card
+  and the chat context (`spendPaceFacts` line in the Core module), over the full history (`useAnalyticsLedger`).
+- Day-to-day = `expense` rows, net of reimbursements, life events kept outside the budget excluded (shown
+  separately). Paid bills are `commitment` rows and card payments `credit_card_payment`, so neither is in
+  it. That's why monthly need = per day × `DAYS_PER_MONTH` (30) + fixed bills/month (active recurring
+  commitments, weekly × 52/12, yearly ÷ 12) never double-counts. Planned savings are shown, never added.
+- Per day = this month's spend ÷ days so far. Before day `MIN_DAYS_FOR_MONTH_BASIS` (7) it uses last month.
+  The salary cycle is shown as its own row and never called "this month".
+- Known limit: rent logged as a plain expense *and* set up in Recurring is counted in both.
+
 ## Mint find — locating a specific transaction (v1.78)
 "When did I pay the plumber?", "find swiggy in August", "find 450" are answered by **code, with
 no AI request**: parse → search → rank → `FindResultCard`. The AI never sees the rows; a later AI

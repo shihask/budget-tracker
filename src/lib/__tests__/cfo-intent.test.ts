@@ -96,3 +96,30 @@ describe('parseAmount', () => {
     expect(parseAmount('2 shoes for ₹3,000')).toBe(3000)
   })
 })
+
+describe('spend pace (average daily spend / monthly need)', () => {
+  const pace = (q: string) => {
+    const r = classifyCfoIntent(q, NOW)
+    return r?.kind === 'pace' ? r.focus : null
+  }
+
+  it('routes the Manglish question from the screenshot as both', () => {
+    expect(pace('ee masathe spending behavior vech ente average daily spending ethra aanu. oru month enik ethra roopa venam jeevikan')).toBe('both')
+  })
+
+  it('routes daily and monthly questions', () => {
+    expect(pace("What's my average daily spending?")).toBe('daily')
+    expect(pace('How much do I spend per day?')).toBe('daily')
+    expect(pace('daily chilavu ethra aanu')).toBe('daily')
+    expect(pace('How much money do I need per month to live?')).toBe('monthly')
+    expect(pace("What's my monthly expense?")).toBe('monthly')
+    expect(pace('cost of living ethra')).toBe('monthly')
+  })
+
+  it('leaves safe-spend, budget and advice questions alone', () => {
+    expect(pace('How much is safe to spend per day?')).toBeNull()
+    expect(pace("What's my daily spending limit?")).toBeNull()
+    expect(pace('How can I reduce my daily spending?')).toBeNull()
+    expect(kind('How much have I spent this week?')).toBe('weekly')
+  })
+})

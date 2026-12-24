@@ -17,6 +17,7 @@ export type CfoIntent =
   | { kind: 'changed' }
   | { kind: 'afford'; amount: number | null }
   | { kind: 'balanceOn'; date: string }
+  | { kind: 'pace'; focus: 'daily' | 'monthly' | 'both' }
 
 export type CfoIntentKind = CfoIntent['kind']
 
@@ -126,6 +127,12 @@ export function parseBareForecastDate(text: string, now: Date = new Date()): str
 
 // "how much will I have", "balance on", Manglish "ethra … undavum", "kayyil".
 const BALANCE_ON_WORDS = /\b(how much|ethra|etra)\b.{0,40}\b(have|left|remain\w*|balance|cash|money|panam|paisa|undavum|undakum|undaavum|kaanum|kanum|baaki|bakki)\b|\b(will|would) i (still )?have\b|\bi'?ll (still )?have\b|\b(balance|forecast)\b.{0,15}\b(on|by|at|for|till|until)\b|\b(undavum|undakum|undaavum|kayyil|kaiyil|kaiyyil|baaki|bakki)\b/
+// "average daily spending", "spend per day", Manglish "daily chilavu", "divasam ethra".
+const DAILY_PACE_WORDS = /\b(average|avg)\b.{0,30}\b(daily|per day|a day|each day|day|divasam)\b|\b(daily|per day|a day|each day)\b.{0,25}\b(spend\w*|expenses?|chilav\w*|cost)\b|\b(spen[dt]\w*|chilav\w*)\b.{0,15}\b(per day|a day|daily|each day|divasam)\b/
+// "how much do I need a month", "monthly expenses", Manglish "oru month enik ethra roopa venam jeevikan".
+const MONTHLY_NEED_WORDS = /\b(how much|ethra|etra)\b.{0,50}\b(need|needed|venam|veno|vende|required|enough)\b.{0,40}\b(month|monthly|maasam|masam)\b|\b(month|monthly|maasam|masam)\b.{0,40}\b(need|needed|venam|veno|jeevik\w*|jeevikk\w*|to live|survive|living)\b|\bmonthly (expenses?|spend\w*|living)\b|\b(cost of living|living (cost|expenses?))\b/
+// "safe to spend per day", "daily limit", "can I spend 500 a day" are free-money / budget questions.
+const NOT_PACE_WORDS = /\b(safe|allowed|limit|budget|can i|should i)\b/
 // Spending, payments and the past are other questions ("how much money did I spend on 5 Nov").
 const NOT_BALANCE_ON_WORDS = /\b(spen[dt]|spending|paid|pay|payments?|earn\w*|received|did)\b/
 
@@ -136,6 +143,13 @@ export function classifyCfoIntent(text: string, now: Date = new Date()): CfoInte
   if (/what('s| has| have)? changed|since (my |the )?last (check|time)|what moved/.test(q)) return { kind: 'changed' }
 
   if (ADVICE_WORDS.test(q)) return null
+
+  // Average daily spend / monthly need. Before balance-on-date: "oru month" reads as a date.
+  if (!NOT_PACE_WORDS.test(q)) {
+    const daily = DAILY_PACE_WORDS.test(q)
+    const monthly = MONTHLY_NEED_WORDS.test(q)
+    if (daily || monthly) return { kind: 'pace', focus: daily && monthly ? 'both' : daily ? 'daily' : 'monthly' }
+  }
 
   if (BALANCE_ON_WORDS.test(q) && !NOT_BALANCE_ON_WORDS.test(q)) {
     const on = parseForecastDate(q, now)

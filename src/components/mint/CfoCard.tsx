@@ -8,6 +8,7 @@ import { inr, shortDate, type CfoSnapshot, type CfoDecision, type CfoObligation 
 import type { CfoDeltas } from '@/lib/cfo-history'
 import type { ForecastOnDate } from '@/features/forecast/lib/forecastOnDate'
 import { cfoHeadline, relativeCheckTime, type CfoCardData } from './cfoCardText'
+import { DAYS_PER_MONTH, type PacePeriod, type SpendPace } from '@/lib/spend-pace'
 
 type Tone = 'good' | 'warn' | 'bad' | 'neutral'
 
@@ -269,6 +270,32 @@ function ForecastToDate({ c, r }: { c: ColorTokens; r: ForecastOnDate }) {
   )
 }
 
+const spanLabel = (p: PacePeriod) => p.from === p.to ? shortDate(p.from) : `${shortDate(p.from)} – ${shortDate(p.to)}`
+
+/** Average daily spend and monthly need. Every number comes from spend-pace.ts. */
+function Pace({ c, p, complete }: { c: ColorTokens; p: SpendPace; complete: boolean }) {
+  const note = (text: string) => <div style={{ font: `400 11px ${FONT}`, color: c.muted, marginTop: 4, lineHeight: 1.5 }}>{text}</div>
+  return (
+    <>
+      <Label c={c}>Day-to-day spending</Label>
+      <Row c={c} left="This month" sub={`${spanLabel(p.month)} · ${p.month.days} days`} right={`${inr(p.month.perDay)}/day`} strong={p.basis === 'month'} />
+      {p.cycle && <Row c={c} left="This salary cycle" sub={`${spanLabel(p.cycle)} · ${p.cycle.days} days · ${inr(p.cycle.spent)}`} right={`${inr(p.cycle.perDay)}/day`} />}
+      {p.lastMonth && <Row c={c} left="Last month" sub={`${spanLabel(p.lastMonth)} · ${inr(p.lastMonth.spent)}`} right={`${inr(p.lastMonth.perDay)}/day`} strong={p.basis === 'lastMonth'} />}
+      {p.oneOffEventSpend > 0 && note(`${inr(p.oneOffEventSpend)} of life-event spending this month is left out of these averages.`)}
+
+      <Label c={c}>A month at this pace</Label>
+      <Row c={c} left="Day-to-day" sub={`${inr(p.perDay)} × ${DAYS_PER_MONTH} days`} right={inr(p.dayToDayMonthly)} />
+      <Row c={c} left="Fixed bills" sub={p.fixedItems.length ? p.fixedItems.slice(0, 3).map(f => f.name).join(', ') + (p.fixedItems.length > 3 ? ` +${p.fixedItems.length - 3} more` : '') : 'none set up in Recurring'} right={inr(p.fixedMonthly)} />
+      <div style={{ borderTop: `1px solid ${c.grid}`, margin: '5px 0' }} />
+      <Row c={c} left="Monthly need" right={inr(p.monthlyNeed)} strong />
+      {p.savingsMonthly > 0 && note(`Plus ${inr(p.savingsMonthly)} a month of planned savings, not included.`)}
+      {note('Card bills are not added: they pay for spending already counted above.')}
+      {p.basis === 'lastMonth' && note('This month has only just started, so this uses last month.')}
+      {!complete && note('Older transactions are still loading, so last month and the cycle may read low.')}
+    </>
+  )
+}
+
 /* ── The card ────────────────────────────────────────────────────────────── */
 
 export function CfoCard({ card, c, insight, insightPending, withInsight, cursor }: {
@@ -402,6 +429,8 @@ export function CfoCard({ card, c, insight, insightPending, withInsight, cursor 
       )}
 
       {card.kind === 'balanceOn' && card.result.status !== 'past' && <ForecastToDate c={c} r={card.result} />}
+
+      {card.kind === 'pace' && <Pace c={c} p={card.pace} complete={card.complete} />}
 
       {withInsight && <Insight c={c} s={s} text={insight} pending={insightPending} cursor={cursor} />}
 

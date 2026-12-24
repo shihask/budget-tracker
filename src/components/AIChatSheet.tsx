@@ -30,6 +30,7 @@ import { parseTransferRequest, nextTransferStep, type TransferDraft } from '@/li
 import { detectLoan, type LoanHint } from '@/lib/mintLoan'
 import { categoryOptions, personOptions, looksLikeName } from '@/lib/mintChoices'
 import { useAnalyticsLedger } from '@/hooks/useAnalyticsLedger'
+import { computeSpendPace, spendPaceFacts, type SpendPace } from '@/lib/spend-pace'
 import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
@@ -151,13 +152,15 @@ function buildCategoryChart(state: AppState): ChartData {
       catTotals[name] = (catTotals[name] ?? 0) + spendAmount(t)
     })
   const sorted = Object.entries(catTotals).sort((a, b) => b[1] - a[1]).slice(0, 6)
-  const total = sorted.reduce((s, [, v]) => s + v, 0)
+  // The header says "Spending this month", so it is every category, not just the 6 listed.
+  // Whole rupees: netted amounts can carry paisa ("₹26,504.5").
+  const total = Math.round(Object.values(catTotals).reduce((s, v) => s + v, 0))
   return {
     type: 'categories',
     total,
-    items: sorted.map(([name, amount], i) => ({
-      name, amount,
-      pct: total > 0 ? Math.round((amount / total) * 100) : 0,
+    items: sorted.map(([name, raw], i) => ({
+      name, amount: Math.round(raw),
+      pct: total > 0 ? Math.round((raw / total) * 100) : 0,
       color: CHART_COLORS[i % CHART_COLORS.length],
     })),
   }
@@ -297,7 +300,22 @@ function followUpChips(answered: CfoIntentKind | null, snap: CfoSnapshot): Follo
 
 // Builds the deterministic card for a CFO question. Code owns every number and
 // the decision; the AI (when used) only adds a short insight underneath.
-function buildCfoAnswer(intent: CfoIntent, state: AppState, d: DerivedMetrics, userId: string): {
+/** Average daily spend + monthly need over the full history, not the 200-row window.
+ *  The one call both the pace card and the chat context make, so they can't disagree. */
+function paceFor(state: AppState, d: DerivedMetrics, rows: Transaction[]): SpendPace {
+  return computeSpendPace({
+    transactions: rows,
+    events: state.events,
+    commitments: state.commitments,
+    savings: state.savings,
+    cycleStart: (d.financialCycle ?? getCurrentFinancialCycle(state)).cycleStart,
+  })
+}
+
+function buildCfoAnswer(
+  intent: CfoIntent, state: AppState, d: DerivedMetrics, userId: string,
+  history: ContextHistory = { rows: state.transactions, complete: true },
+): {
   card: CfoCardData; snap: CfoSnapshot; localOnly: boolean; context: string
 } {
   const snap = buildCfoSnapshot(state, d)
@@ -331,6 +349,12 @@ function buildCfoAnswer(intent: CfoIntent, state: AppState, d: DerivedMetrics, u
     case 'balanceOn':
       card = { kind: 'balanceOn', snap, result: forecastOnDate(state, d, intent.date) }
       break
+    case 'pace': {
+      const pace = paceFor(state, d, history.rows)
+      card = { kind: 'pace', snap, pace, focus: intent.focus, complete: history.complete }
+      extra = `\n${spendPaceFacts(pace)}`
+      break
+    }
     default:
       card = { kind: intent.kind, snap }
   }
@@ -540,6 +564,7 @@ function buildContext(
     `\nAccounts: ${activeAccs.map(a => `${a.name}:₹${a.current_balance.toLocaleString()}`).join(' | ')}` +
     `\nSpend: this-month ₹${monthlySpend.toLocaleString()}${eventSpendNote} | income ₹${thisMonthIncome.toLocaleString()} | last-month ₹${lastMonthSpend.toLocaleString()}${transferNote}${savingsNote}` +
     `\nTracking: ${trackingCount} transactions across ${trackingDays} days this month` +
+    `\n${spendPaceFacts(paceFor(state, d, ledger))}` +
     (history.complete ? '' : `\nHistory: older transactions are still loading or failed to load — only the latest ${ledger.length} are counted, so last-month, 90-day and cycle totals may be too low. Say so if your answer relies on them.`) +
     (d.isWaitingForIncome
       ? `\nFinancial-Cycle: WAITING for income (expected ${d.expectedIncomeDate ? new Date(d.expectedIncomeDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'unknown'}). Current cycle started ${d.financialCycle?.startLabel ?? 'unknown'}. Salary/income has NOT been received yet. Safe daily spend: ₹0 until income is recorded.`
@@ -2168,8 +2193,19 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     const cfoIntent = classifyCfoIntent(text)
     let context: string
     let placeholder: Message
+    // Pace and free-form answers read the history beyond the 200-row window.
+    // A question sent the moment the sheet opens (initialMessage) would beat
+    // that fetch: wait briefly. Still loading after that → the answer says the
+    // totals may be low.
+    if (!cfoIntent || cfoIntent.kind === 'pace') {
+      for (let waited = 0; historyRef.current.loading && waited < HISTORY_WAIT_MS; waited += 100) {
+        await new Promise(r => setTimeout(r, 100))
+      }
+    }
+    const h = historyRef.current
+    const historyNow: ContextHistory = { rows: h.transactions, complete: h.complete }
     if (cfoIntent) {
-      const cfo = buildCfoAnswer(cfoIntent, state, d, userId)
+      const cfo = buildCfoAnswer(cfoIntent, state, d, userId, historyNow)
       const chips = followUpChips(cfoIntent.kind, cfo.snap)
       if (cfo.localOnly) {
         setMessages(m => [...m, { role: 'ai', text: '', cfoCard: cfo.card, actionChips: chips }])
@@ -2179,14 +2215,8 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
       context = cfo.context
       placeholder = { role: 'ai', text: '', cfoCard: cfo.card, cfoInsight: true, actionChips: chips }
     } else {
-      // No amount found — treat as Q&A (streamed). A question sent the moment the
-      // sheet opens (initialMessage) would beat the history fetch: wait briefly.
-      // If it is still loading after that, the context says the totals may be low.
-      for (let waited = 0; historyRef.current.loading && waited < HISTORY_WAIT_MS; waited += 100) {
-        await new Promise(r => setTimeout(r, 100))
-      }
-      const h = historyRef.current
-      context = buildContext(state, d, classifyContextIntent(text), eventLedger, { rows: h.transactions, complete: h.complete })
+      // No amount found — treat as Q&A (streamed).
+      context = buildContext(state, d, classifyContextIntent(text), eventLedger, historyNow)
       // Cards/chips generated immediately from local data; tokens fill the text in.
       placeholder = {
         role: 'ai', text: '',

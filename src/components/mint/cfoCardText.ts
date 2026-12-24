@@ -4,6 +4,7 @@ import {
 } from '@/lib/cfo-snapshot'
 import type { CfoDeltas } from '@/lib/cfo-history'
 import type { ForecastOnDate } from '@/features/forecast/lib/forecastOnDate'
+import { DAYS_PER_MONTH, type SpendPace } from '@/lib/spend-pace'
 
 // Kept apart from CfoCard.tsx so that file exports only components (fast refresh).
 
@@ -18,6 +19,7 @@ export type CfoCardData =
   | { kind: 'afford'; snap: CfoSnapshot; amount: number | null; verdict: AffordVerdict | null }
   | { kind: 'changed'; snap: CfoSnapshot; deltas: CfoDeltas | null }
   | { kind: 'balanceOn'; snap: CfoSnapshot; result: ForecastOnDate }
+  | { kind: 'pace'; snap: CfoSnapshot; pace: SpendPace; focus: 'daily' | 'monthly' | 'both'; complete: boolean }
 
 export function relativeCheckTime(iso: string, now: number = Date.now()): string {
   const h = Math.floor((now - Date.parse(iso)) / 3_600_000)
@@ -62,7 +64,21 @@ export function cfoHeadline(card: CfoCardData): string {
         : "First check saved on this device — ask again later and I'll show what moved."
     case 'balanceOn':
       return balanceOnHeadline(card.result)
+    case 'pace':
+      return paceHeadline(card.pace, card.focus)
   }
+}
+
+/** Every figure is computed in spend-pace.ts; this only words it. */
+export function paceHeadline(p: SpendPace, focus: 'daily' | 'monthly' | 'both'): string {
+  const basis = p.basis === 'month' ? p.month : p.lastMonth!
+  const when = p.basis === 'month' ? 'this month' : 'last month'
+  const daily = `You spend about ${inr(p.perDay)} a day ${when} (${inr(basis.spent)} over ${basis.days} days).`
+  const fixed = p.fixedMonthly > 0 ? ` with ${inr(p.fixedMonthly)} of fixed bills` : ''
+  const monthly = `To live a month at this pace you need about ${inr(p.monthlyNeed)}${fixed}.`
+  if (focus === 'daily') return daily
+  if (focus === 'monthly') return `You need about ${inr(p.monthlyNeed)} a month: ${inr(p.dayToDayMonthly)} day-to-day (${inr(p.perDay)} × ${DAYS_PER_MONTH} days)${p.fixedMonthly > 0 ? ` + ${inr(p.fixedMonthly)} fixed bills` : ''}.`
+  return `${daily} ${monthly}`
 }
 
 // Names the forecast's own terms ("available" = after the emergency fund) so the
