@@ -51,6 +51,17 @@ Before income the two agree; `afterSavings` equals the forecast balance on the e
   only; anything else gets one fixed decline line. It is prompt-only (no client keyword filter,
   which would block real money questions), and it is shared by all six `mode: 'chat'` features.
 
+## Chat context reads beyond the 200-row window
+`buildContext`'s period totals (this/last month, Recurring(90d), MoneyMovement, BudgetStrategy,
+transfers, savings) read `history.rows`, not `state.transactions`: the loaded window plus every row since
+`contextHistoryFrom` (the older of 90 days ago and the cycle start), fetched by `useAnalyticsLedger`.
+- Fetched only while the sheet is open, and afresh on each open and after Mint's own edit/delete
+  (`generation`). The sheet stays mounted, so without that, a fetched copy of an older row outlived its edit.
+- A free-form question waits up to `HISTORY_WAIT_MS` for the fetch. If it's still loading or failed,
+  the context says the totals may be low, so the model hedges instead of stating a short figure as fact.
+- Still on the window, on purpose: `Recent` (the latest 4) and card billing (must match the Credit Cards card).
+- Life events read `eventLedger` (`useEventLedger`), unchanged.
+
 ## Mint transfer between accounts
 "transfer 100 from federal to axis" is read by **code, no AI** (`src/lib/mintTransfer.ts`,
 `parseTransferRequest`), before the AI expense parse. That parse only knows expense or income,

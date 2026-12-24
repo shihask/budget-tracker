@@ -27,6 +27,7 @@ import { ActionCard } from '@/components/mint-actions/ActionCard'
 import { parseBankSms } from '@/lib/bankSms'
 import type { AppState, DerivedMetrics, Transaction, Category, Settings, NewTransactionInput } from '@/types'
 import { parseTransferRequest } from '@/lib/mintTransfer'
+import { useAnalyticsLedger } from '@/hooks/useAnalyticsLedger'
 import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
@@ -394,7 +395,29 @@ function budgetStatus(d: DerivedMetrics): string {
     : `spent ${inr(spent)} of ${inr(budget)} budget (${inr(budget - spent)} left, ${Math.round(spent / budget * 100)}% used)`
 }
 
-function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent = 'general', eventLedger: Transaction[] = state.transactions): string {
+/** The rows Mint's period totals read. `state.transactions` is only the latest 200,
+ *  so a heavy user's last month, 90-day patterns and cycle story were undercounted.
+ *  `rows` = loaded window + every row since `contextHistoryFrom` (useAnalyticsLedger);
+ *  `complete` is false while that fetch runs or after it failed. */
+type ContextHistory = { rows: Transaction[]; complete: boolean }
+
+/** How long a question waits for that fetch before going out with what is loaded. */
+const HISTORY_WAIT_MS = 3000
+
+/** The oldest date any period in buildContext reaches: Recurring(90d) and the
+ *  current financial cycle (MoneyMovement, BudgetStrategy). Last month is inside 90 days. */
+function contextHistoryFrom(state: AppState, d: DerivedMetrics, now: Date = new Date()): string {
+  const ninety = localIso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90))
+  const cycle = localIso((d.financialCycle ?? getCurrentFinancialCycle(state)).cycleStart)
+  return cycle < ninety ? cycle : ninety
+}
+
+function buildContext(
+  state: AppState, d: DerivedMetrics, intent: ContextIntent = 'general',
+  eventLedger: Transaction[] = state.transactions,
+  history: ContextHistory = { rows: state.transactions, complete: true },
+): string {
+  const ledger = history.rows
   const activeAccs = state.accounts.filter(a => a.is_active)
   const totalBalance = activeAccs.reduce((s, a) => s + a.current_balance, 0)
 
@@ -415,7 +438,7 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
 
   // ── Pre-compute aggregates used across multiple modules ──
   // Mint must never tell the user they earned money they were only paid back.
-  const spendTxns = forSpendAnalytics(state.transactions)
+  const spendTxns = forSpendAnalytics(ledger)
   const thisMonthTxns = spendTxns.filter(t =>
     new Date(t.transaction_date) >= monthStart && t.transaction_type === 'expense' && !isSystemTx(t)
   )
@@ -428,23 +451,23 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     .reduce((s, t) => s + t.amount, 0)
   // Internal moves only — a transfer out of a credit card is borrowed money and
   // gets its own line below, so Mint never reads it as a shuffle between accounts.
-  const thisMonthTransfers = state.transactions
+  const thisMonthTransfers = ledger
     .filter(t => new Date(t.transaction_date) >= monthStart && t.transaction_type === 'transfer' && !isCardToBankTransfer(t))
     .reduce((s, t) => s + t.amount, 0)
-  const cardAdvanceLines = state.transactions
+  const cardAdvanceLines = ledger
     .filter(t => new Date(t.transaction_date) >= monthStart && isCardToBankTransfer(t))
     .map(t => {
-      const parts = cardTransferParts(t, state.transactions)
+      const parts = cardTransferParts(t, ledger)
       const card = state.credit_cards.find(c => c.id === t.credit_card_id)?.name ?? 'credit card'
       const to = state.accounts.find(a => a.id === t.to_account_id)?.name ?? 'bank'
       const fee = parts?.fee?.amount ?? 0
       return `${t.transaction_date} ₹${t.amount.toLocaleString()} ${card} → ${to}` +
         (fee > 0 ? ` + processing fee ₹${fee.toLocaleString()} (an expense) = card charge ₹${(parts?.total ?? t.amount).toLocaleString()}` : '')
     })
-  const savingsContrib = state.transactions
+  const savingsContrib = ledger
     .filter(t => new Date(t.transaction_date) >= monthStart && t.transaction_type === 'savings_contribution')
     .reduce((s, t) => s + t.amount, 0)
-  const savingsWithdraw = state.transactions
+  const savingsWithdraw = ledger
     .filter(t => new Date(t.transaction_date) >= monthStart && t.transaction_type === 'savings_withdrawal')
     .reduce((s, t) => s + t.amount, 0)
 
@@ -486,6 +509,7 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     `\nAccounts: ${activeAccs.map(a => `${a.name}:₹${a.current_balance.toLocaleString()}`).join(' | ')}` +
     `\nSpend: this-month ₹${monthlySpend.toLocaleString()}${eventSpendNote} | income ₹${thisMonthIncome.toLocaleString()} | last-month ₹${lastMonthSpend.toLocaleString()}${transferNote}${savingsNote}` +
     `\nTracking: ${trackingCount} transactions across ${trackingDays} days this month` +
+    (history.complete ? '' : `\nHistory: older transactions are still loading or failed to load — only the latest ${ledger.length} are counted, so last-month, 90-day and cycle totals may be too low. Say so if your answer relies on them.`) +
     (d.isWaitingForIncome
       ? `\nFinancial-Cycle: WAITING for income (expected ${d.expectedIncomeDate ? new Date(d.expectedIncomeDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'unknown'}). Current cycle started ${d.financialCycle?.startLabel ?? 'unknown'}. Salary/income has NOT been received yet. Safe daily spend: ₹0 until income is recorded.`
       : d.financialCycle
@@ -584,7 +608,7 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
   // general: same but also shown as a broad fallback
   // financial_health / budget: NOT included — those don't need category drill-down
   if (['spending', 'general'].includes(intent)) {
-    const todayTxns = forSpendAnalytics(state.transactions).filter(t =>
+    const todayTxns = forSpendAnalytics(ledger).filter(t =>
       t.transaction_date === localDateStr && t.transaction_type === 'expense'
     )
     const todaySpend = todayTxns.reduce((s, t) => s + spendAmount(t), 0)
@@ -603,7 +627,7 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
 
     const ninetyDaysAgo = new Date(now); ninetyDaysAgo.setDate(now.getDate() - 90)
     const descCount: Record<string, { count: number; total: number }> = {}
-    forSpendAnalytics(state.transactions)
+    forSpendAnalytics(ledger)
       .filter(t => new Date(t.transaction_date) >= ninetyDaysAgo && t.transaction_type === 'expense')
       .forEach(t => {
         const key = t.description.toLowerCase().trim()
@@ -635,7 +659,7 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     const periodLabel = d.financialCycle
       ? `Salary Cycle (${d.financialCycle.startLabel} → ${localDateStr})`
       : `This Month`
-    const periodTxns = state.transactions.filter(t =>
+    const periodTxns = ledger.filter(t =>
       new Date(t.transaction_date) >= periodStart && !isSystemTx(t)
     )
 
@@ -878,12 +902,12 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     const stratPcts = getStrategyPcts(state.budget_strategy_settings)
     if (stratPcts) {
       const stratStart = (d.financialCycle ?? getCurrentFinancialCycle(state)).cycleStart
-      const stratIncome = state.transactions
+      const stratIncome = ledger
         .filter(t => t.transaction_type === 'income' && !isReimbursement(t) && new Date(t.transaction_date) >= stratStart)
         .reduce((s, t) => s + t.amount, 0)
       const catMap = Object.fromEntries(state.categories.map(c => [c.id, c]))
       const actuals: Record<string, number> = { needs: 0, wants: 0, savings: 0 }
-      for (const t of forSpendAnalytics(state.transactions)) {
+      for (const t of forSpendAnalytics(ledger)) {
         if (new Date(t.transaction_date) < stratStart) continue
         if (!countsTowardBudget(t, ringFenced)) continue  // same exclusion as computeStrategyData
         const cat = catMap[t.category_id ?? '']
@@ -1484,6 +1508,25 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     ? ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
     : null
 
+  // History behind the period totals in buildContext: the loaded window plus every
+  // row since contextHistoryFrom. Fetched only while open, afresh on each open and
+  // after Mint's own edit/delete, so a fetched copy of an older row can't go stale.
+  const [historyGen, setHistoryGen] = useState(0)
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) setHistoryGen(g => g + 1)
+  }
+  const history = useAnalyticsLedger({
+    userId,
+    loaded: state.transactions,
+    allLoaded: !!allTransactionsLoaded || !open,
+    from: contextHistoryFrom(state, d),
+    generation: historyGen,
+  })
+  const historyRef = useRef(history)
+  historyRef.current = history
+
   // Revoke uploaded-photo preview object URLs once the sheet closes (it stays
   // mounted while autopilot is on, so `open` — not unmount — is the real signal).
   useEffect(() => {
@@ -1951,8 +1994,14 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
       context = cfo.context
       placeholder = { role: 'ai', text: '', cfoCard: cfo.card, cfoInsight: true, actionChips: chips }
     } else {
-      // No amount found — treat as Q&A (streamed)
-      context = buildContext(state, d, classifyContextIntent(text), eventLedger)
+      // No amount found — treat as Q&A (streamed). A question sent the moment the
+      // sheet opens (initialMessage) would beat the history fetch: wait briefly.
+      // If it is still loading after that, the context says the totals may be low.
+      for (let waited = 0; historyRef.current.loading && waited < HISTORY_WAIT_MS; waited += 100) {
+        await new Promise(r => setTimeout(r, 100))
+      }
+      const h = historyRef.current
+      context = buildContext(state, d, classifyContextIntent(text), eventLedger, { rows: h.transactions, complete: h.complete })
       // Cards/chips generated immediately from local data; tokens fill the text in.
       placeholder = {
         role: 'ai', text: '',
@@ -2129,6 +2178,7 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
         category_id: ep.field === 'category' ? ep.newCategoryId! : ep.transaction.category_id,
         from_account_id: ep.transaction.from_account_id ?? ep.transaction.credit_card_id ?? null,
       })
+      setHistoryGen(g => g + 1)  // the fetched copy of an older row is now stale
 
       let text = ''
       if (ep.field === 'amount') {
@@ -2158,6 +2208,7 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
   const handleDeleteConfirm = async (msgIndex: number, dp: DeletePrompt) => {
     try {
       await onDelete(dp.transaction)
+      setHistoryGen(g => g + 1)  // the fetched copy of an older row is now gone
       const acc = [...state.accounts, ...(state.credit_cards ?? [])].find(a => a.id === dp.transaction.from_account_id)
       setMessages(m => m.map((msg, i) => i !== msgIndex ? msg : {
         role: 'ai',

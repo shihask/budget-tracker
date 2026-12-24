@@ -43,12 +43,16 @@ export function useAnalyticsLedger(args: {
   loaded: Transaction[]
   allLoaded: boolean
   from: string
-}): { transactions: Transaction[]; loading: boolean } {
-  const { userId, loaded, allLoaded, from } = args
-  const [covered, setCovered] = useState<{ userId: string; from: string; rows: Transaction[] } | null>(null)
+  /** Bump to drop the fetched rows and fetch again. Mint's sheet stays mounted
+   *  across opens, so it bumps this on every open and after its own edit/delete:
+   *  a fetched copy of an older row would otherwise outlive that row's edit. */
+  generation?: number
+}): { transactions: Transaction[]; loading: boolean; complete: boolean } {
+  const { userId, loaded, allLoaded, from, generation = 0 } = args
+  const [covered, setCovered] = useState<{ userId: string; generation: number; from: string; rows: Transaction[] } | null>(null)
   const [failedFrom, setFailedFrom] = useState<string | null>(null)
   const seq = useRef(0)
-  const mine = covered?.userId === userId ? covered : null
+  const mine = covered?.userId === userId && covered.generation === generation ? covered : null
   const coveredFrom = mine?.from ?? null
   const needsFetch = !allLoaded && (coveredFrom == null || from < coveredFrom)
 
@@ -60,8 +64,8 @@ export function useAnalyticsLedger(args: {
         .then(rows => {
           if (id !== seq.current) return
           setCovered(prev => {
-            const base = prev?.userId === userId && prev.from === coveredFrom ? prev.rows : []
-            return { userId, from, rows: [...base, ...rows] }
+            const base = prev?.userId === userId && prev.generation === generation && prev.from === coveredFrom ? prev.rows : []
+            return { userId, generation, from, rows: [...base, ...rows] }
           })
         })
         .catch(err => {
@@ -71,11 +75,11 @@ export function useAnalyticsLedger(args: {
         })
     }, FETCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [needsFetch, userId, from, coveredFrom])
+  }, [needsFetch, userId, from, coveredFrom, generation])
 
   const transactions = useMemo(
     () => (!allLoaded && mine ? mergeLoadedWins(loaded, mine.rows) : loaded),
     [loaded, allLoaded, mine],
   )
-  return { transactions, loading: needsFetch && failedFrom !== from }
+  return { transactions, loading: needsFetch && failedFrom !== from, complete: !needsFetch }
 }
