@@ -15,6 +15,7 @@
 // push-send with the service role key.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { refuseGuest } from '../_shared/guest.ts'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -99,7 +100,7 @@ function emailHtml(joiner: string, household: string): string {
 </html>`
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('household-member-joined', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
 
   try {
@@ -198,4 +199,4 @@ Deno.serve(async (req) => {
     console.error('[household-member-joined] error:', e instanceof Error ? e.name : 'unknown')
     return json({ error: 'internal_error' }, 500)
   }
-})
+}))

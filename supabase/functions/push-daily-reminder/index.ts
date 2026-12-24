@@ -2,13 +2,14 @@
 // Sends a Mint reminder to users who have no expense transaction today.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('push-daily-reminder', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   const denied = requireServiceRole(req, corsHeaders)
   if (denied) return denied
@@ -102,4 +103,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
-})
+}))

@@ -4,6 +4,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
 // @ts-ignore — web-push has no Deno types
 import webpush from 'npm:web-push'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -16,7 +17,7 @@ webpush.setVapidDetails(
   Deno.env.get('VAPID_PRIVATE_KEY')!,
 )
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('push-send', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   const denied = requireServiceRole(req, corsHeaders)
   if (denied) return denied
@@ -67,6 +68,8 @@ Deno.serve(async (req) => {
 
     let sent = 0
     const stale: string[] = []
+    // Non-stale send failures, returned so push_run_log keeps them (status + message).
+    const failed: { user_id: string; status?: number; message?: string }[] = []
 
     await Promise.allSettled(
       rows
@@ -81,6 +84,7 @@ Deno.serve(async (req) => {
               stale.push(row.subscription.endpoint)
             } else {
               console.error('send error for', row.user_id, err?.message)
+              failed.push({ user_id: row.user_id, status: err?.statusCode, message: String(err?.body ?? err?.message ?? err).slice(0, 200) })
             }
           }
         })
@@ -91,7 +95,13 @@ Deno.serve(async (req) => {
       await supabase.from('push_subscriptions').delete().in('endpoint', stale)
     }
 
-    return new Response(JSON.stringify({ sent }), {
+    return new Response(JSON.stringify({
+      sent,
+      user_id: body.user_id ?? null,
+      tag: body.tag ?? null,
+      ...(stale.length > 0 ? { stale: stale.length } : {}),
+      ...(failed.length > 0 ? { failed } : {}),
+    }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   } catch (err) {
@@ -100,4 +110,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
-})
+}))

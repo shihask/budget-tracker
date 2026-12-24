@@ -5,6 +5,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { requireServiceRole } from '../_shared/requireServiceRole.ts'
 import { budgetSpent, periodStart } from '../_shared/budget-spend.ts'
 import { loadBudgetInputs } from '../_shared/budget-inputs.ts'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -22,7 +23,7 @@ function fmt(n: number): string {
   return '₹' + Math.round(n).toLocaleString('en-IN')
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('push-morning-alerts', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   const denied = requireServiceRole(req, corsHeaders)
   if (denied) return denied
@@ -228,4 +229,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
-})
+}))

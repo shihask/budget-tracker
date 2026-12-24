@@ -18,9 +18,18 @@ on. So once per app start, while `notifications_enabled` is on, `repairPushSubsc
 Known limit: an endpoint the push service killed while the browser still holds it is re-saved,
 not replaced, and push-send deletes it again on the next send.
 
-Diagnosing "not working": `cron.job_run_details` says whether jobs ran; `net._http_response`
-(kept ~6 h) holds each function's `{sent:n}`; `select count(*) from push_subscriptions` shows
-whether anyone can receive at all.
+## Run log — `push_run_log`
+Every push function's handler is wrapped in `withRunLog('<slug>', …)` (`_shared/push-run-log.ts`):
+one row per call with `status`, the response body as `result`, any thrown `error`, `duration_ms`.
+push-send's body names the `user_id`, `tag`, and any non-stale `failed` sends (push-service status
++ message), so a cron run and the per-user sends it made both land there. Kept 30 days
+(`push-run-log-retention` cron). A new push function must be wrapped too; push-subscribe is not
+(it saves a subscription, it doesn't send).
+
+Diagnosing "not working": `cron.job_run_details` only says a job's HTTP request was queued;
+`net._http_response` holds the `{sent:n}` for just ~6 h. Read `push_run_log` instead:
+`select fn, status, result, error, created_at from push_run_log order by created_at desc limit 50;`
+`select count(*) from push_subscriptions` shows whether anyone can receive at all.
 
 ## Push notifications — tap opens the relevant screen
 Each `push-*` Edge Function sends `url: '/?open=<screen>'`; the keys live in `src/lib/open-screen.ts`

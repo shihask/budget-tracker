@@ -7,6 +7,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { budgetAlertDecision, periodStart, type SpendRow } from '../_shared/budget-spend.ts'
 // @ts-ignore
 import webpush from 'npm:web-push'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,7 +20,7 @@ webpush.setVapidDetails(
   Deno.env.get('VAPID_PRIVATE_KEY')!,
 )
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('push-budget-alert', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
 
   try {
@@ -152,4 +153,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
-})
+}))

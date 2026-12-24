@@ -13,6 +13,7 @@ import {
   buildReminderInputs, reminderDecision, RECENT_LOOKBACK_DAYS,
   type ChallengeGoalRow, type ChallengeCellRow,
 } from '../_shared/savings-challenge.ts'
+import { withRunLog } from '../_shared/push-run-log.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -36,7 +37,7 @@ async function fetchAll<T>(build: (from: number, to: number) => any): Promise<T[
 
 const chunk = <T,>(xs: T[], n = 200): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n))
 
-Deno.serve(async (req) => {
+Deno.serve(withRunLog('push-savings-challenge', async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   const denied = requireServiceRole(req, corsHeaders)
   if (denied) return denied
@@ -124,4 +125,4 @@ Deno.serve(async (req) => {
     console.error('push-savings-challenge error:', err)
     return json({ error: String(err) }, 500)
   }
-})
+}))
