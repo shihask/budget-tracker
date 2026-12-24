@@ -595,7 +595,8 @@ function buildContext(state: AppState, d: DerivedMetrics, intent: ContextIntent 
     const catTotals: Record<string, number> = {}
     thisMonthTxns.forEach(t => {
       const name = state.categories.find(c => c.id === t.category_id)?.name ?? 'Uncategorized'
-      catTotals[name] = (catTotals[name] ?? 0) + t.amount
+      // Net of reimbursements, like the this-month total above it and the Analytics page.
+      catTotals[name] = (catTotals[name] ?? 0) + spendAmount(t)
     })
     const topCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]).slice(0, CTX_LIMITS.categories)
       .map(([n, v]) => `${n}: ₹${v.toLocaleString()}`).join(', ')
