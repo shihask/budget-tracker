@@ -940,19 +940,12 @@ function buildContext(
     }
   }
 
-  // ── Hard ceiling for 'general' intent ──
-  // ~1600 chars ≈ 400 tokens. Drop lowest-priority modules first so current
-  // liabilities (budget, credit cards, borrowings) are always preserved.
-  if (intent === 'general') {
-    const MAX_CHARS = 1600
-    const dropOrder = ['Goals:', 'Savings:', 'BillsAndObligations:']
-    for (const prefix of dropOrder) {
-      if (parts.join('\n').length <= MAX_CHARS) break
-      const idx = parts.findIndex(p => p.startsWith(prefix))
-      if (idx !== -1) parts.splice(idx, 1)
-    }
-  }
-
+  // No overall character ceiling. 'general' used to have one (1,600 chars) that
+  // dropped Goals, Savings and BillsAndObligations until it fit, but the forecast
+  // and MoneyMovement blocks, which it may not cut, are larger than that on their
+  // own. So it always deleted those three, the smallest blocks and the ones an
+  // "overall" question needs, while saving ~10%. Size is held by the CTX_LIMITS
+  // caps on each list and by sending modules per intent.
   return parts.join('\n')
 }
 

@@ -61,6 +61,10 @@ transfers, savings) read `history.rows`, not `state.transactions`: the loaded wi
   the context says the totals may be low, so the model hedges instead of stating a short figure as fact.
 - Still on the window, on purpose: `Recent` (the latest 4) and card billing (must match the Credit Cards card).
 - Life events read `eventLedger` (`useEventLedger`), unchanged.
+- **No overall size ceiling.** Size comes from per-intent modules and the `CTX_LIMITS` list caps.
+  A 1,600-char ceiling for `general` was removed (2026-12-24). The forecast + MoneyMovement it couldn't
+  cut are bigger than that, so it only ever deleted Goals, Savings and Bills. To cap cost, trim
+  inside a module, and keep the forecast's full event list (see "Balance on a date" above).
 
 ## Mint transfer between accounts
 "transfer 100 from federal to axis" is read by **code, no AI** (`src/lib/mintTransfer.ts`,
