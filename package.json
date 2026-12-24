@@ -1,7 +1,7 @@
 {
   "name": "budget-tracker",
   "private": true,
-  "version": "1.124.4",
+  "version": "1.124.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
