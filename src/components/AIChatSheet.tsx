@@ -25,7 +25,8 @@ import type { MintAction } from '@/lib/mintActions'
 import { exportTransactionsCsv } from '@/lib/exportTransactionsCsv'
 import { ActionCard } from '@/components/mint-actions/ActionCard'
 import { parseBankSms } from '@/lib/bankSms'
-import type { AppState, DerivedMetrics, Transaction, Category, Settings } from '@/types'
+import type { AppState, DerivedMetrics, Transaction, Category, Settings, NewTransactionInput } from '@/types'
+import { parseTransferRequest } from '@/lib/mintTransfer'
 import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
 import { getCurrentFinancialCycle } from '@/lib/financial-cycle'
@@ -1405,7 +1406,7 @@ interface AIChatSheetProps {
   /** Loaded window + every event-tagged row from the DB — see useEventLedger. */
   eventLedger?: Transaction[]
   userId: string
-  onSave: (data: Omit<Transaction, 'id' | 'created_at' | 'to_account_id' | 'notes'>) => Promise<Transaction | undefined>
+  onSave: (data: NewTransactionInput) => Promise<Transaction | undefined>
   onUpdate: (old: Transaction, form: Omit<Transaction, 'id' | 'created_at' | 'to_account_id' | 'notes'>) => Promise<void>
   onDelete: (t: Transaction) => Promise<void>
   onUpdateSettings?: (patch: Partial<Settings>) => void
@@ -1775,6 +1776,51 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
       if (date) {
         const cfo = buildCfoAnswer({ kind: 'balanceOn', date }, state, d, userId)
         setMessages(m => [...m, { role: 'ai', text: '', cfoCard: cfo.card, actionChips: followUpChips('balanceOn', cfo.snap) }])
+        setLoading(false); onBusyChange?.(false)
+        return
+      }
+    }
+
+    // Transfer between two of the user's accounts: read by code, before the
+    // expense parse, which can only produce an expense or an income and used to
+    // record "transfer 100 from federal to axis" as a ₹100 expense.
+    if (intent === 'transaction') {
+      const transfer = parseTransferRequest(text, state.accounts, state.credit_cards ?? [])
+      if (transfer) {
+        const reply = (t: string) => setMessages(m => [...m, { role: 'ai', text: t }])
+        const accountList = state.accounts.filter(a => a.is_active).map(a => a.name).join(', ')
+        if (transfer.kind === 'card') {
+          reply(transfer.side === 'from'
+            ? `Moving money from ${transfer.card.name} to a bank account has a fee, so it is recorded with the Transfer to Bank button (the arrows next to Pay Bill) on that card in Credit Cards. I haven't recorded anything.`
+            : `Paying ${transfer.card.name} is a card bill payment. Record it with Pay Bill on that card in Credit Cards. I haven't recorded anything.`)
+        } else if (transfer.kind === 'same') {
+          reply(`Both sides are ${transfer.account.name}. Which two accounts should I move it between? Your accounts: ${accountList}.`)
+        } else if (transfer.kind === 'needFrom') {
+          reply(`Which account should I move ₹${transfer.amount.toLocaleString()} from? Say it in full, e.g. "transfer ${transfer.amount} from Cash to ${transfer.to.name}". Your accounts: ${accountList}.`)
+        } else if (transfer.kind === 'ambiguous') {
+          reply(`I found more than one account that could be the ${transfer.side === 'from' ? 'source' : 'destination'}: ${transfer.options.join(', ')}. Say the full name and I'll record it.`)
+        } else {
+          try {
+            const tx = await onSave({
+              transaction_date: localIso(new Date()),
+              description: 'Transfer',
+              amount: transfer.amount,
+              transaction_type: 'transfer',
+              category_id: null,
+              from_account_id: transfer.from.id,
+              to_account_id: transfer.to.id,
+            })
+            if (!tx) throw new Error('Save failed')
+            const route = `${transfer.from.name} → ${transfer.to.name}`
+            setMessages(m => [...m, {
+              role: 'ai',
+              text: `Done! Moved ₹${transfer.amount.toLocaleString()} from ${transfer.from.name} to ${transfer.to.name}. Tap the card to change it.`,
+              savedExpense: { description: 'Transfer', amount: transfer.amount, account: route, category: 'Transfer', date: tx.transaction_date, transaction: tx },
+            }])
+          } catch {
+            reply("I couldn't record that transfer. Please try again.")
+          }
+        }
         setLoading(false); onBusyChange?.(false)
         return
       }

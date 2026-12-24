@@ -51,6 +51,17 @@ Before income the two agree; `afterSavings` equals the forecast balance on the e
   only; anything else gets one fixed decline line. It is prompt-only (no client keyword filter,
   which would block real money questions), and it is shared by all six `mode: 'chat'` features.
 
+## Mint transfer between accounts
+"transfer 100 from federal to axis" is read by **code, no AI** (`src/lib/mintTransfer.ts`,
+`parseTransferRequest`), before the AI expense parse. That parse only knows expense or income,
+and used to record the transfer as a ₹100 expense on the source account.
+- Scope = Quick Add's Transfer: bank and cash accounts only. A card on either side is referred to
+  Pay Bill or Transfer to Bank (`docs/claude/card-to-bank.md`) and nothing is recorded.
+- It returns `null` (the old path runs) unless there's a transfer verb, an amount **and** an account as the
+  destination, so "sent 2000 from federal to amma" stays an expense paid to a person.
+- No guessing: only the destination named → ask for the source; two accounts match → ask which.
+  Saves `transaction_type: 'transfer'`, `category_id: null`, the same row Quick Add writes.
+
 ## Mint find — locating a specific transaction (v1.78)
 "When did I pay the plumber?", "find swiggy in August", "find 450" are answered by **code, with
 no AI request**: parse → search → rank → `FindResultCard`. The AI never sees the rows; a later AI
