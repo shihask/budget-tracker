@@ -76,8 +76,24 @@ never tracks. Now, when the AI parse's entry looks like a loan, Mint asks with t
 - Lent & Borrow saves through `addBorrowing(form, true, accountId)`, the Lent & Borrow page's own
   call (loan + account transaction + balance in `mp_add_borrowing`). Never through `onSave`.
 - Asks only while `track_borrowings` is on (default on, like Quick Add); off → the old expense save.
-- No person → it asks for the name. A card as the account → it asks for a bank or cash account
-  (Lent & Borrow's form only offers those). Nothing is recorded until a button is tapped.
+- No person → buttons for people (see below). A card as the account → buttons for bank and cash
+  accounts (Lent & Borrow's form only offers those). Nothing is recorded until a button is tapped.
+
+## Ask, don't guess: option buttons for ambiguous entries
+Rule: when Mint can't tell, it asks with **tappable options** and saves nothing until one is tapped.
+It never guesses, and never asks the user to retype the entry. A clear entry still saves in one go.
+- **One pipeline per kind**, in `AIChatSheet`: `advanceDraft` (expense/income: account → loan? → category →
+  `saveEntry`), `advanceTransfer` (`nextTransferStep`: destination, then source), and `advanceLoan` (person →
+  bank account → `addBorrowing`). Each returns either a question (`optionPrompt` / `loanChoice`) or the
+  result. A tap (`handlePick`) fills the answer into the draft the message carries and runs the step again.
+- **Options** (`src/lib/mintChoices.ts`): accounts = active accounts + cards (expenses), active accounts
+  only (transfer, Lent & Borrow). Categories = up to 4, in Quick Add's order (history for this
+  description → name match → keyword table → most used → any), plus **Uncategorized**, never income,
+  loan, adjustment or hidden ones. People = up to 5 (Lent & Borrow people, newest loan first, then tagged
+  people), plus **Someone else**, after which the next message is taken as the name (`looksLikeName`;
+  anything else, e.g. "lunch 200", is handled as a new entry). Closing the sheet drops that wait.
+- Only one account → no question (nothing to choose). Receipt and bank-SMS entries keep their own
+  editable confirm card.
 
 ## Mint transfer between accounts
 "transfer 100 from federal to axis" is read by **code, no AI** (`src/lib/mintTransfer.ts`,

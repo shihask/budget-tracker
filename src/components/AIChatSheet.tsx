@@ -6,7 +6,7 @@ import type { ColorTokens } from '@/lib/tokens'
 import { parseExpenseWithAI, extractReceiptWithAI, aiUsagePatch, type AIReceiptExtraction } from '@/lib/gemini'
 import { compressImage, type PickedReceipt } from '@/lib/imageCompress'
 import { localIso, round2 } from '@/lib/utils'
-import { matchMasterByName, masterById } from '@/lib/masters'
+import { matchMasterByName, masterById, normalizeMasterName } from '@/lib/masters'
 import { receiptDescriptionKeepingShop } from '@/lib/receipt'
 import { forSpendAnalytics, spendAmount, isReimbursement } from '@/lib/reimbursements'
 import { ringFencedEventIds, countsTowardBudget, eventSpent } from '@/lib/events'
@@ -26,8 +26,9 @@ import { exportTransactionsCsv } from '@/lib/exportTransactionsCsv'
 import { ActionCard } from '@/components/mint-actions/ActionCard'
 import { parseBankSms } from '@/lib/bankSms'
 import type { AppState, DerivedMetrics, Transaction, Category, Settings, NewTransactionInput } from '@/types'
-import { parseTransferRequest } from '@/lib/mintTransfer'
-import { detectLoan } from '@/lib/mintLoan'
+import { parseTransferRequest, nextTransferStep, type TransferDraft } from '@/lib/mintTransfer'
+import { detectLoan, type LoanHint } from '@/lib/mintLoan'
+import { categoryOptions, personOptions, looksLikeName } from '@/lib/mintChoices'
 import { useAnalyticsLedger } from '@/hooks/useAnalyticsLedger'
 import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
@@ -65,10 +66,30 @@ const SENTENCE_LOOKAHEAD_CHARS = 24
 const NEAR_BOTTOM_PX = 120
 
 type SavedExpense = { description: string; amount: number; account: string; category: string; date: string; transaction: Transaction }
-/** What a parsed entry would be saved as, kept so a choice made later can save it. */
+/** A complete expense/income, ready for onSave. */
 type PendingEntry = { description: string; amount: number; txType: 'income' | 'expense'; categoryId: string | null; categoryName: string; accountId: string; accountName: string }
+/** A parsed entry still being pinned down, carried through each question so a tap
+ *  carries on from where it stopped and nothing has to be retyped. Order: account → loan? → category → save. */
+type EntryDraft = {
+  description: string; amount: number; txType: 'income' | 'expense'
+  categoryId: string | null; categoryName: string | null
+  /** The category is settled, possibly as Uncategorized by the user's own tap. */
+  categoryDecided: boolean
+  accountId: string | null; accountName: string | null
+  loan: LoanHint | null
+}
 /** "lent 1000 to Hani": record an expense, or a Lent & Borrow entry? Asked, never guessed. */
-type LoanChoice = { entry: PendingEntry; direction: 'lent' | 'borrowed'; person: string | null; busy?: boolean }
+type LoanChoice = { draft: EntryDraft; direction: 'lent' | 'borrowed'; person: string | null; busy?: boolean }
+/** "Which account / category / person?" as buttons. Nothing is saved until one is tapped. */
+type PickTask =
+  | { kind: 'entryAccount'; draft: EntryDraft }
+  | { kind: 'entryCategory'; draft: EntryDraft }
+  | { kind: 'transfer'; side: 'from' | 'to'; draft: TransferDraft }
+  | { kind: 'loanPerson'; choice: LoanChoice }
+  | { kind: 'loanAccount'; choice: LoanChoice }
+type OptionPrompt = { task: PickTask; options: { label: string; value: string }[]; busy?: boolean }
+const PICK_NONE = '__none__'    // "Uncategorized"
+const PICK_OTHER = '__other__'  // "Someone else": the next message is the name
 type AddBorrowingFn = (
   form: { person_name: string; total_amount: number; paid_amount: number; notes: string | null; direction: 'lent' | 'borrowed'; transaction_date?: string; repayment_date?: string | null },
   addTransaction: boolean,
@@ -107,7 +128,7 @@ type ReceiptPrompt = {
 // An edit/delete that matched several rows equally well, waiting for the user to
 // pick one. `edit` is everything the edit prompt needs except the row.
 type FindPick = { kind: 'edit'; edit: Omit<EditPrompt, 'transaction'> } | { kind: 'delete' }
-type Message = { role: 'user' | 'ai'; text: string; savedExpense?: SavedExpense; loanChoice?: LoanChoice; warning?: boolean; editPrompt?: EditPrompt; deletePrompt?: DeletePrompt; chartData?: ChartData; summaryCards?: SummaryCard[]; actionChips?: FollowUpChip[]; receiptPrompt?: ReceiptPrompt; imagePreviewUrl?: string; actionCard?: MintAction; cfoCard?: CfoCardData; cfoInsight?: boolean; findResult?: FindResultData; findId?: number; findPick?: FindPick }
+type Message = { role: 'user' | 'ai'; text: string; savedExpense?: SavedExpense; loanChoice?: LoanChoice; optionPrompt?: OptionPrompt; warning?: boolean; editPrompt?: EditPrompt; deletePrompt?: DeletePrompt; chartData?: ChartData; summaryCards?: SummaryCard[]; actionChips?: FollowUpChip[]; receiptPrompt?: ReceiptPrompt; imagePreviewUrl?: string; actionCard?: MintAction; cfoCard?: CfoCardData; cfoInsight?: boolean; findResult?: FindResultData; findId?: number; findPick?: FindPick }
 // prefill: the chip needs more from the user (an amount), so it fills the input instead of sending.
 type FollowUpChip = { label: string; q: string; prefill?: boolean }
 
@@ -1790,43 +1811,183 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     }
   }
 
-  const handleLoanChoice = async (msgIndex: number, choice: LoanChoice, pick: 'entry' | 'loan') => {
-    if (choice.busy) return
-    const replace = (msg: Message) => setMessages(m => m.map((x, i) => i !== msgIndex ? x : msg))
-    setMessages(m => m.map((x, i) => i !== msgIndex || !x.loanChoice ? x : { ...x, loanChoice: { ...x.loanChoice, busy: true } }))
+  // ── Ask, don't guess ──────────────────────────────────────────────────────
+  // Each advance* step either asks one question (as buttons) or finishes. A tap
+  // fills in the answer and runs the same step again, so an entry that is clear
+  // from the start is saved in one go, exactly as before.
 
-    if (pick === 'entry') { replace(await saveEntry(choice.entry)); return }
+  /** Accounts an expense/income can use: the same list the save path always offered. */
+  const entryAccounts = () => [...state.accounts.filter(a => a.is_active), ...(state.credit_cards ?? [])]
+  const inr0 = (n: number) => `₹${n.toLocaleString()}`
+  /** A "lent"/"borrowed" entry is only asked about while Lent & Borrow is tracked (the Quick Add switch). */
+  const loanAllowed = () => !!onAddBorrowing && (state.settings.track_borrowings ?? true)
 
-    const { entry, direction, person } = choice
-    const amt = `₹${entry.amount.toLocaleString()}`
+  const advanceDraft = async (draft: EntryDraft): Promise<Message> => {
+    let dr = draft
+    if (!dr.accountId) {
+      const accs = entryAccounts()
+      if (accs.length === 0) return { role: 'ai', text: 'Add an account first, then I can record this.' }
+      if (accs.length > 1) {
+        return {
+          role: 'ai',
+          text: `Which account was ${inr0(dr.amount)} "${dr.description}" ${dr.txType === 'income' ? 'received in' : 'paid from'}?`,
+          optionPrompt: { task: { kind: 'entryAccount', draft: dr }, options: accs.map(a => ({ label: a.name, value: a.id })) },
+        }
+      }
+      dr = { ...dr, accountId: accs[0].id, accountName: accs[0].name }  // only one: nothing to ask
+    }
+
+    if (dr.loan && loanAllowed()) {
+      const who = dr.loan.person ? (dr.loan.direction === 'lent' ? ` to ${dr.loan.person}` : ` from ${dr.loan.person}`) : ''
+      return {
+        role: 'ai',
+        text: dr.loan.direction === 'lent'
+          ? `Did you lend ${inr0(dr.amount)}${who}, or was it spending? In Lent & Borrow it's tracked until it's paid back.`
+          : `Did you borrow ${inr0(dr.amount)}${who}? In Lent & Borrow it's tracked until you pay it back.`,
+        loanChoice: { draft: dr, direction: dr.loan.direction, person: dr.loan.person },
+      }
+    }
+
+    if (!dr.categoryId && !dr.categoryDecided) {
+      const cats = categoryOptions(dr.description, dr.txType, state.categories, state.groups, state.transactions)
+      if (cats.length > 0) {
+        return {
+          role: 'ai',
+          text: `Which category is ${inr0(dr.amount)} "${dr.description}"?`,
+          optionPrompt: {
+            task: { kind: 'entryCategory', draft: dr },
+            options: [...cats.map(c => ({ label: c.name, value: c.id })), { label: 'Uncategorized', value: PICK_NONE }],
+          },
+        }
+      }
+    }
+
+    return saveEntry({
+      description: dr.description, amount: dr.amount, txType: dr.txType,
+      categoryId: dr.categoryId,
+      categoryName: dr.categoryName ?? (dr.txType === 'income' ? 'Income' : 'Uncategorized'),
+      accountId: dr.accountId!, accountName: dr.accountName ?? '',
+    })
+  }
+
+  const advanceTransfer = async (draft: TransferDraft): Promise<Message> => {
+    const s = nextTransferStep(draft, state.accounts)
+    const amt = inr0(draft.amount)
+    if (s.kind === 'ask') {
+      if (s.options.length === 0) return { role: 'ai', text: 'A transfer needs two bank or cash accounts. Add another account first.' }
+      const sameName = state.accounts.find(a => a.id === draft.toId)?.name
+      const text =
+        s.reason === 'same' ? `Both sides were ${sameName}. Which account should ${amt} come from?`
+        : s.reason === 'ambiguous' ? `Which account did you mean for ${s.side === 'to' ? 'where it goes' : 'where it comes from'}?`
+        : s.side === 'to' ? `Which account should ${amt} go to?`
+        : `Which account should ${amt} come from?`
+      return { role: 'ai', text, optionPrompt: { task: { kind: 'transfer', side: s.side, draft }, options: s.options.map(a => ({ label: a.name, value: a.id })) } }
+    }
+    try {
+      const tx = await onSave({
+        transaction_date: localIso(new Date()),
+        description: 'Transfer',
+        amount: s.amount,
+        transaction_type: 'transfer',
+        category_id: null,
+        from_account_id: s.from.id,
+        to_account_id: s.to.id,
+      })
+      if (!tx) throw new Error('Save failed')
+      return {
+        role: 'ai',
+        text: `Done! Moved ${inr0(s.amount)} from ${s.from.name} to ${s.to.name}. Tap the card to change it.`,
+        savedExpense: { description: 'Transfer', amount: s.amount, account: `${s.from.name} → ${s.to.name}`, category: 'Transfer', date: tx.transaction_date, transaction: tx },
+      }
+    } catch {
+      return { role: 'ai', text: "I couldn't record that transfer. Please try again." }
+    }
+  }
+
+  /** "Someone else" was tapped: the next message is the person's name. */
+  const awaitingNameRef = useRef<LoanChoice | null>(null)
+  useEffect(() => { if (!open) awaitingNameRef.current = null }, [open])  // closing the sheet abandons the question
+
+  const advanceLoan = async (choice: LoanChoice): Promise<Message> => {
+    const { draft, direction, person } = choice
     const lent = direction === 'lent'
+    const amt = inr0(draft.amount)
     if (!person) {
-      replace({ role: 'ai', text: `Who did you ${lent ? 'lend' : 'borrow'} ${amt} ${lent ? 'to' : 'from'}? Send it again with the name, e.g. "${lent ? `lent ${entry.amount} to Hani` : `borrowed ${entry.amount} from Hani`} ${lent ? 'from' : 'into'} ${entry.accountName}".` })
-      return
+      return {
+        role: 'ai',
+        text: `Who did you ${lent ? 'lend' : 'borrow'} ${amt} ${lent ? 'to' : 'from'}?`,
+        optionPrompt: {
+          task: { kind: 'loanPerson', choice },
+          options: [...personOptions(state.masters ?? [], state.borrowings ?? []).map(n => ({ label: n, value: n })), { label: 'Someone else', value: PICK_OTHER }],
+        },
+      }
     }
     // Lent & Borrow moves a bank or cash balance, never a card (same as its own form).
-    if (!state.accounts.some(a => a.id === entry.accountId && a.is_active)) {
-      const bank = state.accounts.find(a => a.is_active)?.name ?? 'your bank account'
-      replace({ role: 'ai', text: `Lent & Borrow records money from a bank or cash account, not a card. Send it again with one, e.g. "${lent ? `lent ${entry.amount} to ${person} from` : `borrowed ${entry.amount} from ${person} into`} ${bank}".` })
-      return
+    if (!state.accounts.some(a => a.id === draft.accountId && a.is_active)) {
+      const banks = state.accounts.filter(a => a.is_active)
+      if (banks.length === 0) return { role: 'ai', text: 'Lent & Borrow needs a bank or cash account. Add one first.' }
+      return {
+        role: 'ai',
+        text: `Lent & Borrow records money in a bank or cash account, not a card. Which account did ${amt} ${lent ? 'go out from' : 'come into'}?`,
+        optionPrompt: { task: { kind: 'loanAccount', choice }, options: banks.map(a => ({ label: a.name, value: a.id })) },
+      }
     }
     try {
       await onAddBorrowing!({
         person_name: person,
-        total_amount: entry.amount,
+        total_amount: draft.amount,
         paid_amount: 0,
         notes: null,
         direction,
         transaction_date: localIso(new Date()),
         repayment_date: null,
-      }, true, entry.accountId)
-      replace({ role: 'ai', text: lent
-        ? `Done! Recorded ${amt} lent to ${person} from ${entry.accountName} in Lent & Borrow.`
-        : `Done! Recorded ${amt} borrowed from ${person} into ${entry.accountName} in Lent & Borrow.` })
+      }, true, draft.accountId)
+      return { role: 'ai', text: lent
+        ? `Done! Recorded ${amt} lent to ${person} from ${draft.accountName} in Lent & Borrow.`
+        : `Done! Recorded ${amt} borrowed from ${person} into ${draft.accountName} in Lent & Borrow.` }
     } catch {
       // Keep the buttons so the user can try again or pick the other option.
-      replace({ role: 'ai', text: "I couldn't record that in Lent & Borrow. Please try again.", loanChoice: { ...choice, busy: false } })
+      return { role: 'ai', text: "I couldn't record that in Lent & Borrow. Please try again.", loanChoice: { ...choice, busy: false } }
     }
+  }
+
+  const replaceMessage = (msgIndex: number, msg: Message) => setMessages(m => m.map((x, i) => i !== msgIndex ? x : msg))
+
+  const handleLoanChoice = async (msgIndex: number, choice: LoanChoice, pick: 'entry' | 'loan') => {
+    if (choice.busy) return
+    setMessages(m => m.map((x, i) => i !== msgIndex || !x.loanChoice ? x : { ...x, loanChoice: { ...x.loanChoice, busy: true } }))
+    replaceMessage(msgIndex, pick === 'entry'
+      ? await advanceDraft({ ...choice.draft, loan: null })
+      : await advanceLoan(choice))
+  }
+
+  const handlePick = async (msgIndex: number, prompt: OptionPrompt, value: string) => {
+    if (prompt.busy) return
+    setMessages(m => m.map((x, i) => i !== msgIndex || !x.optionPrompt ? x : { ...x, optionPrompt: { ...x.optionPrompt, busy: true } }))
+    const { task } = prompt
+    let next: Message
+    if (task.kind === 'entryAccount') {
+      const acc = entryAccounts().find(a => a.id === value)
+      next = await advanceDraft({ ...task.draft, accountId: value, accountName: acc?.name ?? '' })
+    } else if (task.kind === 'entryCategory') {
+      const cat = value === PICK_NONE ? null : state.categories.find(c => c.id === value) ?? null
+      next = await advanceDraft({ ...task.draft, categoryId: cat?.id ?? null, categoryName: cat?.name ?? null, categoryDecided: true })
+    } else if (task.kind === 'transfer') {
+      next = await advanceTransfer(task.side === 'to' ? { ...task.draft, toId: value } : { ...task.draft, fromId: value, sameAccount: false })
+    } else if (task.kind === 'loanPerson') {
+      if (value === PICK_OTHER) {
+        awaitingNameRef.current = task.choice
+        const lent = task.choice.direction === 'lent'
+        next = { role: 'ai', text: `Type the name of the person you ${lent ? 'lent' : 'borrowed'} ${inr0(task.choice.draft.amount)} ${lent ? 'to' : 'from'}.` }
+        setTimeout(() => inputRef.current?.focus(), 50)
+      } else {
+        next = await advanceLoan({ ...task.choice, person: value })
+      }
+    } else {
+      const acc = state.accounts.find(a => a.id === value)
+      next = await advanceLoan({ ...task.choice, draft: { ...task.choice.draft, accountId: value, accountName: acc?.name ?? '' } })
+    }
+    replaceMessage(msgIndex, next)
   }
 
   const send = async (textOverride?: string) => {
@@ -1838,6 +1999,17 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     setLoading(true)
     onBusyChange?.(true)
     setHasContent(false)
+
+    // The reply to "Type the name…" after "Someone else" was tapped. Only the very
+    // next message, and only if it looks like a name: "lunch 200" is a new entry.
+    const awaitingLoan = awaitingNameRef.current
+    awaitingNameRef.current = null
+    if (awaitingLoan && looksLikeName(text)) {
+      const done = await advanceLoan({ ...awaitingLoan, person: normalizeMasterName(text) })
+      setMessages(m => [...m, done])
+      setLoading(false); onBusyChange?.(false)
+      return
+    }
 
     // Bank SMS — detect before intent classifier to avoid the amount parser grabbing it
     const smsData = parseBankSms(text, state)
@@ -1900,40 +2072,12 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     if (intent === 'transaction') {
       const transfer = parseTransferRequest(text, state.accounts, state.credit_cards ?? [])
       if (transfer) {
-        const reply = (t: string) => setMessages(m => [...m, { role: 'ai', text: t }])
-        const accountList = state.accounts.filter(a => a.is_active).map(a => a.name).join(', ')
-        if (transfer.kind === 'card') {
-          reply(transfer.side === 'from'
-            ? `Moving money from ${transfer.card.name} to a bank account has a fee, so it is recorded with the Transfer to Bank button (the arrows next to Pay Bill) on that card in Credit Cards. I haven't recorded anything.`
-            : `Paying ${transfer.card.name} is a card bill payment. Record it with Pay Bill on that card in Credit Cards. I haven't recorded anything.`)
-        } else if (transfer.kind === 'same') {
-          reply(`Both sides are ${transfer.account.name}. Which two accounts should I move it between? Your accounts: ${accountList}.`)
-        } else if (transfer.kind === 'needFrom') {
-          reply(`Which account should I move ₹${transfer.amount.toLocaleString()} from? Say it in full, e.g. "transfer ${transfer.amount} from Cash to ${transfer.to.name}". Your accounts: ${accountList}.`)
-        } else if (transfer.kind === 'ambiguous') {
-          reply(`I found more than one account that could be the ${transfer.side === 'from' ? 'source' : 'destination'}: ${transfer.options.join(', ')}. Say the full name and I'll record it.`)
-        } else {
-          try {
-            const tx = await onSave({
-              transaction_date: localIso(new Date()),
-              description: 'Transfer',
-              amount: transfer.amount,
-              transaction_type: 'transfer',
-              category_id: null,
-              from_account_id: transfer.from.id,
-              to_account_id: transfer.to.id,
-            })
-            if (!tx) throw new Error('Save failed')
-            const route = `${transfer.from.name} → ${transfer.to.name}`
-            setMessages(m => [...m, {
-              role: 'ai',
-              text: `Done! Moved ₹${transfer.amount.toLocaleString()} from ${transfer.from.name} to ${transfer.to.name}. Tap the card to change it.`,
-              savedExpense: { description: 'Transfer', amount: transfer.amount, account: route, category: 'Transfer', date: tx.transaction_date, transaction: tx },
-            }])
-          } catch {
-            reply("I couldn't record that transfer. Please try again.")
-          }
-        }
+        const reply: Message = transfer.kind === 'card'
+          ? { role: 'ai', text: transfer.side === 'from'
+              ? `Moving money from ${transfer.cardName} to a bank account has a fee, so it is recorded with the Transfer to Bank button (the arrows next to Pay Bill) on that card in Credit Cards. I haven't recorded anything.`
+              : `Paying ${transfer.cardName} is a card bill payment. Record it with Pay Bill on that card in Credit Cards. I haven't recorded anything.` }
+          : await advanceTransfer(transfer.draft)
+        setMessages(m => [...m, reply])
         setLoading(false); onBusyChange?.(false)
         return
       }
@@ -1953,49 +2097,20 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
         ? allAccObjs.find(a => a.name.toLowerCase() === parsed.account!.toLowerCase())
         : null
 
-      // If account couldn't be identified and there are multiple accounts, ask user
-      if (!matchedAccount && allAccObjs.length > 1) {
-        setMessages(m => [...m, {
-          role: 'ai',
-          text: `Which account should I use? Your accounts: ${allAccObjs.map(a => a.name).join(', ')}.`,
-        }])
-        setLoading(false); onBusyChange?.(false)
-        return
-      }
-
-      const account = matchedAccount ?? allAccObjs[0]
+      // Whatever isn't clear (account, loan or not, category) is asked as buttons.
       const category = state.categories.find(c => c.name.toLowerCase() === (parsed.category ?? '').toLowerCase())
-      const entry: PendingEntry = {
+      const reply = await advanceDraft({
         description: parsed.description ?? text,
         amount: parsed.amount,
         txType,
         categoryId: category?.id ?? null,
-        categoryName: category?.name ?? (txType === 'income' ? 'Income' : 'Uncategorized'),
-        accountId: account.id,
-        accountName: account.name,
-      }
-
-      // Looks like a loan → ask: an expense, or Lent & Borrow? Only while the
-      // user tracks Lent & Borrow (the same switch that hides it in Quick Add).
-      const loan = onAddBorrowing && (state.settings.track_borrowings ?? true)
-        ? detectLoan(text, parsed.category, state.categories, state.accounts, parsed.merchant)
-        : null
-      if (loan) {
-        const amt = `₹${entry.amount.toLocaleString()}`
-        const who = loan.person ? (loan.direction === 'lent' ? ` to ${loan.person}` : ` from ${loan.person}`) : ''
-        setMessages(m => [...m, {
-          role: 'ai',
-          text: loan.direction === 'lent'
-            ? `Did you lend ${amt}${who}, or was it spending? In Lent & Borrow it's tracked until it's paid back.`
-            : `Did you borrow ${amt}${who}? In Lent & Borrow it's tracked until you pay it back.`,
-          loanChoice: { entry, direction: loan.direction, person: loan.person },
-        }])
-        setLoading(false); onBusyChange?.(false)
-        return
-      }
-
-      const saved = await saveEntry(entry)
-      setMessages(m => [...m, saved])
+        categoryName: category?.name ?? null,
+        categoryDecided: !!category,
+        accountId: matchedAccount?.id ?? null,
+        accountName: matchedAccount?.name ?? null,
+        loan: loanAllowed() ? detectLoan(text, parsed.category, state.categories, state.accounts, parsed.merchant) : null,
+      })
+      setMessages(m => [...m, reply])
       setLoading(false); onBusyChange?.(false)
       return
     }
@@ -2563,6 +2678,32 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                   </button>
                 </div>
               )}
+              {m.optionPrompt && (() => {
+                const op = m.optionPrompt
+                return (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, maxWidth: '82%' }}>
+                    {op.options.map(o => {
+                      const fallback = o.value === PICK_NONE || o.value === PICK_OTHER
+                      return (
+                        <button
+                          key={o.value}
+                          disabled={op.busy}
+                          onClick={() => handlePick(i, op, o.value)}
+                          style={{
+                            minHeight: 36, padding: '8px 14px', borderRadius: 10,
+                            background: fallback ? 'transparent' : c.surface2,
+                            border: fallback ? `1.5px dashed ${c.muted}66` : 'none',
+                            color: fallback ? c.sub : c.ink, font: '600 13px Plus Jakarta Sans',
+                            cursor: op.busy ? 'default' : 'pointer', opacity: op.busy ? 0.6 : 1,
+                          }}
+                        >
+                          {o.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
               {m.loanChoice && (() => {
                 const lc = m.loanChoice
                 const btn = (primary: boolean): React.CSSProperties => ({
@@ -2573,7 +2714,7 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                 return (
                   <div style={{ display: 'flex', gap: 8, maxWidth: '82%' }}>
                     <button disabled={lc.busy} onClick={() => handleLoanChoice(i, lc, 'entry')} style={btn(false)}>
-                      {lc.entry.txType === 'income' ? 'Record as income' : 'Record as an expense'}
+                      {lc.draft.txType === 'income' ? 'Record as income' : 'Record as an expense'}
                     </button>
                     <button disabled={lc.busy} onClick={() => handleLoanChoice(i, lc, 'loan')} style={btn(true)}>
                       Record in Lent &amp; Borrow

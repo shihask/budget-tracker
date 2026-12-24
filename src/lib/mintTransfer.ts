@@ -14,11 +14,42 @@ import type { Account, CreditCard } from '@/types'
  * federal to amma" is still an expense paid to a person.
  */
 export type TransferRequest =
-  | { kind: 'ok'; amount: number; from: Account; to: Account }
-  | { kind: 'card'; side: 'from' | 'to'; card: CreditCard }
-  | { kind: 'same'; account: Account }
-  | { kind: 'needFrom'; amount: number; to: Account }
-  | { kind: 'ambiguous'; side: 'from' | 'to'; options: string[] }
+  | { kind: 'card'; side: 'from' | 'to'; cardName: string }
+  | { kind: 'draft'; draft: TransferDraft }
+
+/** A transfer still being pinned down. A side is either known (`…Id`), narrowed to
+ *  the accounts the text could mean (`…Candidates`), or open (both null: any account). */
+export type TransferDraft = {
+  amount: number
+  fromId: string | null
+  toId: string | null
+  fromCandidates: string[] | null
+  toCandidates: string[] | null
+  /** The text named the same account on both sides, so the source is asked again. */
+  sameAccount?: boolean
+}
+
+export type TransferStep =
+  | { kind: 'save'; amount: number; from: Account; to: Account }
+  | { kind: 'ask'; side: 'from' | 'to'; options: Account[]; reason: 'missing' | 'ambiguous' | 'same' }
+
+/** What to do next: save, or ask for one side with these accounts as the buttons.
+ *  Destination first. Each tap fills one side, then this runs again. */
+export function nextTransferStep(draft: TransferDraft, accounts: Account[]): TransferStep {
+  const active = accounts.filter(a => a.is_active)
+  const byId = (id: string | null) => (id ? active.find(a => a.id === id) ?? null : null)
+  const from = byId(draft.fromId)
+  const to = byId(draft.toId)
+  const options = (candidates: string[] | null, exclude: string | null) =>
+    (candidates ? active.filter(a => candidates.includes(a.id)) : active).filter(a => a.id !== exclude)
+
+  if (!to) return { kind: 'ask', side: 'to', options: options(draft.toCandidates, draft.fromId), reason: draft.toCandidates ? 'ambiguous' : 'missing' }
+  if (!from) return {
+    kind: 'ask', side: 'from', options: options(draft.fromCandidates, draft.toId),
+    reason: draft.sameAccount ? 'same' : draft.fromCandidates ? 'ambiguous' : 'missing',
+  }
+  return { kind: 'save', amount: draft.amount, from, to }
+}
 
 const TRANSFER_VERB = /\b(transfer|transferred|transfering|transferring|move|moved|shift|shifted|send|sent)\b/
 // Words that describe an account without naming it: "federal account", "axis bank".
@@ -88,7 +119,7 @@ function parseAmount(q: string, accounts: Named[]): number | null {
   return null
 }
 
-type Side<T> = { kind: 'none' } | { kind: 'one'; item: T } | { kind: 'many'; names: string[] }
+type Side<T> = { kind: 'none' } | { kind: 'one'; item: T } | { kind: 'many'; items: T[] }
 
 function resolve<T extends Named>(phrase: string | null, items: T[]): Side<T> {
   if (!phrase) return { kind: 'none' }
@@ -102,7 +133,7 @@ function resolve<T extends Named>(phrase: string | null, items: T[]): Side<T> {
   const longest = Math.max(0, ...whole.map(h => nameTokens(h.name).length))
   const best = whole.filter(h => nameTokens(h.name).length === longest)
   if (best.length === 1) return { kind: 'one', item: best[0] }
-  return { kind: 'many', names: hits.map(h => h.name) }
+  return { kind: 'many', items: hits }
 }
 
 export function parseTransferRequest(
@@ -129,14 +160,20 @@ export function parseTransferRequest(
   // With no account or card as the destination this is a payment ("sent 500 to amma"), not a transfer.
   if (toAcc.kind === 'none' && toCard.kind === 'none') return null
 
-  if (fromCard.kind === 'one') return { kind: 'card', side: 'from', card: fromCard.item }
-  if (toCard.kind === 'one') return { kind: 'card', side: 'to', card: toCard.item }
-  const toMany = toAcc.kind === 'many' ? toAcc.names : toCard.kind === 'many' ? toCard.names : null
-  if (toMany) return { kind: 'ambiguous', side: 'to', options: toMany }
-  const fromMany = fromAcc.kind === 'many' ? fromAcc.names : fromCard.kind === 'many' ? fromCard.names : null
-  if (fromMany) return { kind: 'ambiguous', side: 'from', options: fromMany }
-  if (toAcc.kind !== 'one') return null  // unreachable: no card matched, so an account did
-  if (fromAcc.kind !== 'one') return { kind: 'needFrom', amount, to: toAcc.item }
-  if (fromAcc.item.id === toAcc.item.id) return { kind: 'same', account: toAcc.item }
-  return { kind: 'ok', amount, from: fromAcc.item, to: toAcc.item }
+  // A card on either side is its own flow; which card doesn't change where to send the user.
+  const cardNames = (s: Side<CreditCard>) => s.kind === 'one' ? s.item.name : s.kind === 'many' ? s.items.map(c => c.name).join(' or ') : null
+  const fromCardName = cardNames(fromCard)
+  if (fromCardName) return { kind: 'card', side: 'from', cardName: fromCardName }
+  const toCardName = cardNames(toCard)
+  if (toCardName) return { kind: 'card', side: 'to', cardName: toCardName }
+
+  const draft: TransferDraft = {
+    amount,
+    fromId: fromAcc.kind === 'one' ? fromAcc.item.id : null,
+    toId: toAcc.kind === 'one' ? toAcc.item.id : null,
+    fromCandidates: fromAcc.kind === 'many' ? fromAcc.items.map(a => a.id) : null,
+    toCandidates: toAcc.kind === 'many' ? toAcc.items.map(a => a.id) : null,
+  }
+  if (draft.fromId && draft.fromId === draft.toId) { draft.fromId = null; draft.sameAccount = true }
+  return { kind: 'draft', draft }
 }
