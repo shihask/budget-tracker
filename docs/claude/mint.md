@@ -66,6 +66,19 @@ transfers, savings) read `history.rows`, not `state.transactions`: the loaded wi
   cut are bigger than that, so it only ever deleted Goals, Savings and Bills. To cap cost, trim
   inside a module, and keep the forecast's full event list (see "Balance on a date" above).
 
+## Mint lent / borrowed: ask, don't guess
+"lent 1000 to Hani from axis" used to be saved as an expense under Lent Money, which Lent & Borrow
+never tracks. Now, when the AI parse's entry looks like a loan, Mint asks with two buttons:
+**Record as an expense** (the old save, unchanged) or **Record in Lent & Borrow**.
+- `detectLoan` (`src/lib/mintLoan.ts`) notices it: a lend/borrow/loan word (first one wins), or the AI's
+  category is Lent Money / Borrowed Money in the Borrowing group. The person is the name after
+  "to" (lent) or "from" (borrowed), skipping account names, falling back to the parse's `merchant`.
+- Lent & Borrow saves through `addBorrowing(form, true, accountId)`, the Lent & Borrow page's own
+  call (loan + account transaction + balance in `mp_add_borrowing`). Never through `onSave`.
+- Asks only while `track_borrowings` is on (default on, like Quick Add); off → the old expense save.
+- No person → it asks for the name. A card as the account → it asks for a bank or cash account
+  (Lent & Borrow's form only offers those). Nothing is recorded until a button is tapped.
+
 ## Mint transfer between accounts
 "transfer 100 from federal to axis" is read by **code, no AI** (`src/lib/mintTransfer.ts`,
 `parseTransferRequest`), before the AI expense parse. That parse only knows expense or income,

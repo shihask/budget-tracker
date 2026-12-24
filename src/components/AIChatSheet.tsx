@@ -27,6 +27,7 @@ import { ActionCard } from '@/components/mint-actions/ActionCard'
 import { parseBankSms } from '@/lib/bankSms'
 import type { AppState, DerivedMetrics, Transaction, Category, Settings, NewTransactionInput } from '@/types'
 import { parseTransferRequest } from '@/lib/mintTransfer'
+import { detectLoan } from '@/lib/mintLoan'
 import { useAnalyticsLedger } from '@/hooks/useAnalyticsLedger'
 import { INCOME_GROUP, ADJUSTMENT_GROUP } from '@/lib/constants'
 import { getIncomePattern } from '@/lib/income-pattern'
@@ -64,6 +65,15 @@ const SENTENCE_LOOKAHEAD_CHARS = 24
 const NEAR_BOTTOM_PX = 120
 
 type SavedExpense = { description: string; amount: number; account: string; category: string; date: string; transaction: Transaction }
+/** What a parsed entry would be saved as, kept so a choice made later can save it. */
+type PendingEntry = { description: string; amount: number; txType: 'income' | 'expense'; categoryId: string | null; categoryName: string; accountId: string; accountName: string }
+/** "lent 1000 to Hani": record an expense, or a Lent & Borrow entry? Asked, never guessed. */
+type LoanChoice = { entry: PendingEntry; direction: 'lent' | 'borrowed'; person: string | null; busy?: boolean }
+type AddBorrowingFn = (
+  form: { person_name: string; total_amount: number; paid_amount: number; notes: string | null; direction: 'lent' | 'borrowed'; transaction_date?: string; repayment_date?: string | null },
+  addTransaction: boolean,
+  accountId: string | null,
+) => Promise<void>
 type EditPrompt = {
   transaction: Transaction
   field: 'amount' | 'description' | 'category'
@@ -97,7 +107,7 @@ type ReceiptPrompt = {
 // An edit/delete that matched several rows equally well, waiting for the user to
 // pick one. `edit` is everything the edit prompt needs except the row.
 type FindPick = { kind: 'edit'; edit: Omit<EditPrompt, 'transaction'> } | { kind: 'delete' }
-type Message = { role: 'user' | 'ai'; text: string; savedExpense?: SavedExpense; warning?: boolean; editPrompt?: EditPrompt; deletePrompt?: DeletePrompt; chartData?: ChartData; summaryCards?: SummaryCard[]; actionChips?: FollowUpChip[]; receiptPrompt?: ReceiptPrompt; imagePreviewUrl?: string; actionCard?: MintAction; cfoCard?: CfoCardData; cfoInsight?: boolean; findResult?: FindResultData; findId?: number; findPick?: FindPick }
+type Message = { role: 'user' | 'ai'; text: string; savedExpense?: SavedExpense; loanChoice?: LoanChoice; warning?: boolean; editPrompt?: EditPrompt; deletePrompt?: DeletePrompt; chartData?: ChartData; summaryCards?: SummaryCard[]; actionChips?: FollowUpChip[]; receiptPrompt?: ReceiptPrompt; imagePreviewUrl?: string; actionCard?: MintAction; cfoCard?: CfoCardData; cfoInsight?: boolean; findResult?: FindResultData; findId?: number; findPick?: FindPick }
 // prefill: the chip needs more from the user (an amount), so it fills the input instead of sending.
 type FollowUpChip = { label: string; q: string; prefill?: boolean }
 
@@ -1441,9 +1451,11 @@ interface AIChatSheetProps {
   allTransactionsLoaded?: boolean
   onSearchTransactions?: SearchTransactionsFn
   onViewAllTransactions?: (filters: TransactionFilterState) => void
+  /** Lent & Borrow's own save (loan + account transaction together). Omitted = Mint never offers it. */
+  onAddBorrowing?: AddBorrowingFn
 }
 
-export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSave, onUpdate, onDelete, onUpdateSettings, onBusyChange, onAddCategory, onUploadReceipt, onReceiptFailed, onEditTransaction, showReceiptTip, onDismissReceiptTip, initialMessage, onInitialMessageConsumed, allTransactionsLoaded, onSearchTransactions, onViewAllTransactions }: AIChatSheetProps) {
+export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSave, onUpdate, onDelete, onUpdateSettings, onBusyChange, onAddCategory, onUploadReceipt, onReceiptFailed, onEditTransaction, showReceiptTip, onDismissReceiptTip, initialMessage, onInitialMessageConsumed, allTransactionsLoaded, onSearchTransactions, onViewAllTransactions, onAddBorrowing }: AIChatSheetProps) {
   const c = useTheme()
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -1753,6 +1765,70 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
     }
   }
 
+  /** Save a parsed entry as an ordinary expense/income, and the reply that says so. */
+  const saveEntry = async (e: PendingEntry): Promise<Message> => {
+    try {
+      const today = localIso(new Date())
+      const tx = await onSave({
+        transaction_date: today,
+        description: e.description,
+        amount: e.amount,
+        transaction_type: e.txType,
+        category_id: e.categoryId,
+        from_account_id: e.accountId,
+      })
+      if (!tx) throw new Error('Save failed')
+      const savedExpense: SavedExpense = { description: e.description, amount: e.amount, account: e.accountName, category: e.categoryName, date: today, transaction: tx }
+      const verb = e.txType === 'income' ? 'income' : 'expense'
+      return {
+        role: 'ai',
+        text: `Done! Recorded ${verb} "${e.description}" ₹${e.amount} under ${e.categoryName} from ${e.accountName}.`,
+        savedExpense,
+      }
+    } catch {
+      return { role: 'ai', text: "I couldn't save that transaction. Please try again." }
+    }
+  }
+
+  const handleLoanChoice = async (msgIndex: number, choice: LoanChoice, pick: 'entry' | 'loan') => {
+    if (choice.busy) return
+    const replace = (msg: Message) => setMessages(m => m.map((x, i) => i !== msgIndex ? x : msg))
+    setMessages(m => m.map((x, i) => i !== msgIndex || !x.loanChoice ? x : { ...x, loanChoice: { ...x.loanChoice, busy: true } }))
+
+    if (pick === 'entry') { replace(await saveEntry(choice.entry)); return }
+
+    const { entry, direction, person } = choice
+    const amt = `₹${entry.amount.toLocaleString()}`
+    const lent = direction === 'lent'
+    if (!person) {
+      replace({ role: 'ai', text: `Who did you ${lent ? 'lend' : 'borrow'} ${amt} ${lent ? 'to' : 'from'}? Send it again with the name, e.g. "${lent ? `lent ${entry.amount} to Hani` : `borrowed ${entry.amount} from Hani`} ${lent ? 'from' : 'into'} ${entry.accountName}".` })
+      return
+    }
+    // Lent & Borrow moves a bank or cash balance, never a card (same as its own form).
+    if (!state.accounts.some(a => a.id === entry.accountId && a.is_active)) {
+      const bank = state.accounts.find(a => a.is_active)?.name ?? 'your bank account'
+      replace({ role: 'ai', text: `Lent & Borrow records money from a bank or cash account, not a card. Send it again with one, e.g. "${lent ? `lent ${entry.amount} to ${person} from` : `borrowed ${entry.amount} from ${person} into`} ${bank}".` })
+      return
+    }
+    try {
+      await onAddBorrowing!({
+        person_name: person,
+        total_amount: entry.amount,
+        paid_amount: 0,
+        notes: null,
+        direction,
+        transaction_date: localIso(new Date()),
+        repayment_date: null,
+      }, true, entry.accountId)
+      replace({ role: 'ai', text: lent
+        ? `Done! Recorded ${amt} lent to ${person} from ${entry.accountName} in Lent & Borrow.`
+        : `Done! Recorded ${amt} borrowed from ${person} into ${entry.accountName} in Lent & Borrow.` })
+    } catch {
+      // Keep the buttons so the user can try again or pick the other option.
+      replace({ role: 'ai', text: "I couldn't record that in Lent & Borrow. Please try again.", loanChoice: { ...choice, busy: false } })
+    }
+  }
+
   const send = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim()
     if (!text || loading) return
@@ -1889,36 +1965,37 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
 
       const account = matchedAccount ?? allAccObjs[0]
       const category = state.categories.find(c => c.name.toLowerCase() === (parsed.category ?? '').toLowerCase())
-      const today = localIso(new Date())
+      const entry: PendingEntry = {
+        description: parsed.description ?? text,
+        amount: parsed.amount,
+        txType,
+        categoryId: category?.id ?? null,
+        categoryName: category?.name ?? (txType === 'income' ? 'Income' : 'Uncategorized'),
+        accountId: account.id,
+        accountName: account.name,
+      }
 
-      try {
-        const tx = await onSave({
-          transaction_date: today,
-          description: parsed.description ?? text,
-          amount: parsed.amount,
-          transaction_type: txType,
-          category_id: category?.id ?? null,
-          from_account_id: account.id,
-        })
-        if (!tx) throw new Error('Save failed')
-
-        const savedExpense: SavedExpense = {
-          description: parsed.description ?? text,
-          amount: parsed.amount,
-          account: account.name,
-          category: category?.name ?? (txType === 'income' ? 'Income' : 'Uncategorized'),
-          date: today,
-          transaction: tx,
-        }
-        const verb = txType === 'income' ? 'income' : 'expense'
+      // Looks like a loan → ask: an expense, or Lent & Borrow? Only while the
+      // user tracks Lent & Borrow (the same switch that hides it in Quick Add).
+      const loan = onAddBorrowing && (state.settings.track_borrowings ?? true)
+        ? detectLoan(text, parsed.category, state.categories, state.accounts, parsed.merchant)
+        : null
+      if (loan) {
+        const amt = `₹${entry.amount.toLocaleString()}`
+        const who = loan.person ? (loan.direction === 'lent' ? ` to ${loan.person}` : ` from ${loan.person}`) : ''
         setMessages(m => [...m, {
           role: 'ai',
-          text: `Done! Recorded ${verb} "${savedExpense.description}" ₹${savedExpense.amount} under ${savedExpense.category} from ${savedExpense.account}.`,
-          savedExpense,
+          text: loan.direction === 'lent'
+            ? `Did you lend ${amt}${who}, or was it spending? In Lent & Borrow it's tracked until it's paid back.`
+            : `Did you borrow ${amt}${who}? In Lent & Borrow it's tracked until you pay it back.`,
+          loanChoice: { entry, direction: loan.direction, person: loan.person },
         }])
-      } catch {
-        setMessages(m => [...m, { role: 'ai', text: "I couldn't save that transaction. Please try again." }])
+        setLoading(false); onBusyChange?.(false)
+        return
       }
+
+      const saved = await saveEntry(entry)
+      setMessages(m => [...m, saved])
       setLoading(false); onBusyChange?.(false)
       return
     }
@@ -2486,6 +2563,24 @@ export function AIChatSheet({ open, onClose, state, d, eventLedger, userId, onSa
                   </button>
                 </div>
               )}
+              {m.loanChoice && (() => {
+                const lc = m.loanChoice
+                const btn = (primary: boolean): React.CSSProperties => ({
+                  flex: 1, minHeight: 36, padding: '8px 10px', borderRadius: 10, border: 'none',
+                  background: primary ? c.accent : c.surface2, color: primary ? '#fff' : c.sub,
+                  font: '600 13px Plus Jakarta Sans', cursor: lc.busy ? 'default' : 'pointer', opacity: lc.busy ? 0.6 : 1,
+                })
+                return (
+                  <div style={{ display: 'flex', gap: 8, maxWidth: '82%' }}>
+                    <button disabled={lc.busy} onClick={() => handleLoanChoice(i, lc, 'entry')} style={btn(false)}>
+                      {lc.entry.txType === 'income' ? 'Record as income' : 'Record as an expense'}
+                    </button>
+                    <button disabled={lc.busy} onClick={() => handleLoanChoice(i, lc, 'loan')} style={btn(true)}>
+                      Record in Lent &amp; Borrow
+                    </button>
+                  </div>
+                )
+              })()}
               {m.deletePrompt && (
                 <div style={{ display: 'flex', gap: 8, maxWidth: '82%' }}>
                   <button
